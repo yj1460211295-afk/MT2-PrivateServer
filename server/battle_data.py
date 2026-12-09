@@ -1,0 +1,1264 @@
+"""Starter hero bag and dungeon combat/settlement builders backed by game TSV tables."""
+import json
+import os
+import random
+import time
+from typing import Any, Dict, List
+
+import codec
+import fastbuf_auto
+
+_SAVE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'save_10001.json')
+_TSV_DIR = r'D:\MT2\downloaded-resources\extracted-config-tables'
+
+
+def _load_trench_monsters() -> Dict[int, Dict[str, Any]]:
+    """Load monster waves & wave counts per normal trench from extracted TSV tables."""
+    trench_path = os.path.join(_TSV_DIR, 'trench_normal_config.tsv.bytes')
+    mon_path = os.path.join(_TSV_DIR, 'monster_config.tsv.bytes')
+    if not (os.path.exists(trench_path) and os.path.exists(mon_path)):
+        return {}
+    monsters: Dict[int, Dict[str, Any]] = {}
+    with open(mon_path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if not cols or not cols[0].isdigit():
+                continue
+            eid = int(cols[0])
+            ns_raw = cols[4] if len(cols) > 4 else '162'
+            ns = [int(x) for x in ns_raw.split('|') if x.lstrip('-').isdigit()] or [162]
+            ds = int(cols[5]) if len(cols) > 5 and cols[5].lstrip('-').isdigit() else ns[0]
+            ac = int(cols[6]) if len(cols) > 6 and cols[6].lstrip('-').isdigit() else -1
+            hp_s = cols[25] if len(cols) > 25 else '200'
+            hp = int(hp_s.split('|')[0]) if hp_s and hp_s.split('|')[0].isdigit() else 200
+            atk = int(cols[26]) if len(cols) > 26 and cols[26].isdigit() else 18
+            pdef = int(cols[27]) if len(cols) > 27 and cols[27].isdigit() else 10
+            sdef = int(cols[28]) if len(cols) > 28 and cols[28].isdigit() else 10
+            crit = int(cols[31]) if len(cols) > 31 and cols[31].isdigit() else 500
+            cdmg = int(cols[32]) if len(cols) > 32 and cols[32].isdigit() else 15000
+            hit = int(cols[34]) if len(cols) > 34 and cols[34].isdigit() else 9000
+            mlv = int(cols[50]) if len(cols) > 50 and cols[50].isdigit() else 1
+            monsters[eid] = {
+                'entry': eid, 'hp': max(100, hp), 'attack': max(10, atk),
+                'physicsDefence': max(0, pdef), 'spellDefence': max(0, sdef),
+                'critRate': crit, 'critDmg': cdmg, 'hitRate': hit, 'level': max(1, mlv),
+                'normalSkills': ns, 'defaultSkill': ds, 'activeSkill': ac,
+            }
+    res: Dict[int, Dict[str, Any]] = {}
+    with open(trench_path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if not cols or not cols[0].isdigit():
+                continue
+            tid = int(cols[0])
+            bf_raw = cols[6] if len(cols) > 6 else '0|1|2'
+            wave_cnt = max(1, len([x for x in bf_raw.split('|') if x.strip()]))
+            desc = cols[18] if len(cols) > 18 else ''
+            mids = [int(x) for x in desc.split('|') if x.isdigit()]
+            if mids:
+                res[tid] = {
+                    'waves': wave_cnt,
+                    'monsters': [monsters[m] for m in mids if m in monsters],
+                }
+    return res
+
+
+TRENCH_MONSTERS: Dict[int, Dict[str, Any]] = _load_trench_monsters()
+
+
+def _load_dup_chapters() -> Dict[int, set]:
+    path = os.path.join(_TSV_DIR, 'duplicate_config.tsv.bytes')
+    chapters: Dict[int, set] = {}
+    if not os.path.exists(path):
+        return {0: set(range(0, 10)), 1: set(range(10, 20))}
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if cols and cols[0].isdigit() and len(cols) > 2:
+                did = int(cols[0])
+                tids = {int(x) for x in cols[2].split('|') if x.isdigit()}
+                if tids:
+                    chapters[did] = tids
+    return chapters
+
+
+DUP_CHAPTER_TRENCHES: Dict[int, set] = _load_dup_chapters()
+
+
+def _load_lv_table(filename: str) -> Dict[int, int]:
+    path = os.path.join(_TSV_DIR, filename)
+    table: Dict[int, int] = {}
+    if not os.path.exists(path):
+        return table
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if len(cols) >= 3 and cols[1].isdigit() and cols[2].lstrip('-').isdigit():
+                lv, need = int(cols[1]), int(cols[2])
+                if lv >= 1 and need > 0:
+                    table[lv] = need
+    return table
+
+
+def _load_user_phy_table() -> Dict[int, Dict[str, int]]:
+    path = os.path.join(_TSV_DIR, 'user_lv_up_config.tsv.bytes')
+    table: Dict[int, Dict[str, int]] = {}
+    if not os.path.exists(path):
+        return table
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if len(cols) >= 9 and cols[1].isdigit():
+                lv = int(cols[1])
+                pmax = int(cols[3]) if cols[3].isdigit() else 60 + lv
+                padd = int(cols[8]) if cols[8].isdigit() else 14
+                if lv >= 1:
+                    table[lv] = {'max': pmax, 'add': padd}
+    return table
+
+
+USER_LV_EXP = _load_lv_table('user_lv_up_config.tsv.bytes')
+CARD_LV_EXP = _load_lv_table('card_lv_up_config.tsv.bytes')
+USER_PHY_TABLE = _load_user_phy_table()
+
+
+def get_max_phy_force(level: int) -> int:
+    return USER_PHY_TABLE.get(level, {}).get('max', 59 + level)
+
+
+def _build_card_dict(cid: int, spec: Dict[str, Any], now: int) -> Dict[str, Any]:
+    cstate = PROGRESS_STATE.get('cards', {}).get(str(cid), {'level': 1, 'curExp': 0})
+    lv = int(cstate.get('level', 1))
+    cur_exp = int(cstate.get('curExp', 0))
+    star_lv = int(cstate.get('starLv', 1))
+    quality = int(cstate.get('quality', 1))
+    skill_lvs = cstate.get('skills', [1, 1, 1, 1])
+    equips = [
+        {'part': p, 'entry': eq_entry, 'quality': quality, 'lv': lv}
+        for p, eq_entry in enumerate(spec['equips'])
+    ]
+    skills = [{'skillPos': idx, 'skillLevel': int(skill_lvs[idx]) if idx < len(skill_lvs) else 1} for idx in range(4)]
+    suffixes = [{'part': p, 'dayTimes': 0, 'Exp': 0, 'attrInfo': []} for p in range(6)]
+    return {
+        'card_id': cid,
+        'cardInfo': {
+            'entry': spec['entry'],
+            'level': lv,
+            'curExp': cur_exp,
+            'skillInfo': skills,
+            'quality': quality,
+            'starLv': star_lv,
+            'createTime': now,
+        },
+        'equipInfo': equips,
+        'equipSuffix': suffixes,
+    }
+
+
+DEFAULT_ITEMS: Dict[str, int] = {
+    '700': 20,   # 魔法泉水
+    '701': 10,   # 魔法药剂
+    '702': 5,    # 魔法奶酪
+    '769': 10,   # 小金龙Ⅰ
+    '770': 5,    # 小金龙Ⅱ
+    '936': 50,   # 扫荡券
+    '2422': 10,  # 小体力卡
+    '2423': 5,   # 中体力卡
+    '703': 30,   # 万能碎片
+    '704': 20,   # 碎片-哀木涕
+    '705': 20,   # 碎片-傻馒
+    '706': 20,   # 碎片-呆呆
+    '774': 15,   # 青铜刀锋
+    '775': 15,   # 轻型皮革
+    '856': 5,    # 金钥匙
+    '857': 10,   # 银钥匙
+    '1226': 10,  # 普通召唤单抽券
+    '1227': 2,   # 普通召唤十抽券
+    '0': 2,      # 侍从胸甲
+    '1': 2,      # 兵士披风
+    '2': 2,      # 步兵护腿
+}
+
+
+def load_progress() -> Dict[str, Any]:
+    default_cards = {str(cid): {'level': 1, 'curExp': 0} for cid in (1001, 1002, 1003, 1004)}
+    if os.path.exists(_SAVE_PATH):
+        try:
+            with open(_SAVE_PATH, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                data.setdefault('level', 1)
+                data.setdefault('exp', 0)
+                data.setdefault('gold', 100000)
+                data.setdefault('stone', 10000)
+                data.setdefault('phyForce', 120)
+                data.setdefault('cards', default_cards)
+                if not data.get('items'):
+                    data['items'] = dict(DEFAULT_ITEMS)
+                return data
+        except Exception:
+            pass
+    return {
+        'normalProgress': 0,
+        'passed': {},
+        'level': 1,
+        'exp': 0,
+        'gold': 100000,
+        'stone': 10000,
+        'phyForce': 120,
+        'cards': default_cards,
+        'items': dict(DEFAULT_ITEMS),
+    }
+
+
+def save_progress(state: Dict[str, Any]) -> None:
+    os.makedirs(os.path.dirname(_SAVE_PATH), exist_ok=True)
+    with open(_SAVE_PATH, 'w', encoding='utf-8') as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+
+
+PROGRESS_STATE: Dict[str, Any] = load_progress()
+
+STARTER_HEROES: Dict[int, Dict[str, Any]] = {
+    1001: {
+        'entry': 0,  # 哀木涕
+        'equips': (252, 0, 1, 2, 3, 4),
+        'normalSkills': [3, 1, 4, 3],
+        'defaultSkill': 3,
+        'activeSkill': 0,
+        'foremostSkill': 2,
+        'prewarSkill': 402,
+        'prewarSkill2': 656,
+    },
+    1002: {
+        'entry': 1,  # 傻馒
+        'equips': (497, 175, 176, 177, 178, 179),
+        'normalSkills': [43, 43, 41, 43, 41],
+        'defaultSkill': 43,
+        'activeSkill': 40,
+        'foremostSkill': 910,
+        'prewarSkill': 42,
+        'prewarSkill2': 409,
+    },
+    1003: {
+        'entry': 3,  # 劣人
+        'equips': (413, 105, 106, 107, 108, 109),
+        'normalSkills': [405, 21, 23, 23, 21],
+        'defaultSkill': 23,
+        'activeSkill': 20,
+        'foremostSkill': -1,
+        'prewarSkill': -1,
+        'prewarSkill2': 843,
+    },
+    1004: {
+        'entry': 6,  # 沐丝
+        'equips': (679, 210, 211, 212, 213, 214),
+        'normalSkills': [36, 38, 36, 1322],
+        'defaultSkill': 38,
+        'activeSkill': 35,
+        'foremostSkill': 693,
+        'prewarSkill': 694,
+        'prewarSkill2': -1,
+    },
+}
+
+
+def build_card_bag_payload() -> bytes:
+    cards = []
+    slots = []
+    now = int(time.time())
+    for cid, spec in STARTER_HEROES.items():
+        cdict = _build_card_dict(cid, spec, now)
+        lv = cdict['cardInfo']['level']
+        cards.append(cdict)
+        slots.append({
+            'cardEntry': spec['entry'],
+            'parts': [{'level': lv, 'exp': 0} for _ in range(6)],
+        })
+    return fastbuf_auto.encode_class('S2C_GetCardBag', {
+        'cardList': cards,
+        'cardEquipSlots': slots,
+    })
+
+
+def _make_skill_lvs(skills: List[int], lv: int) -> List[Dict[str, int]]:
+    seen = set()
+    out = []
+    for sid in skills:
+        if sid >= 0 and sid not in seen:
+            seen.add(sid)
+            out.append({'entry': sid, 'level': lv})
+    return out
+
+
+def _make_hero_actor(cid: int) -> Dict[str, Any]:
+    spec = STARTER_HEROES.get(cid, STARTER_HEROES[1001])
+    cstate = PROGRESS_STATE.get('cards', {}).get(str(cid), {'level': 1, 'curExp': 0})
+    lv = int(cstate.get('level', 1))
+    hp = 1000 + (lv - 1) * 200
+    atk = 75 + (lv - 1) * 18
+    all_skills = list(spec['normalSkills']) + [
+        spec['activeSkill'], spec['foremostSkill'],
+        spec['prewarSkill'], spec['prewarSkill2'], spec['defaultSkill'],
+    ]
+    return {
+        'isCard': True,
+        'curHp': hp,
+        'radius': 0.5,
+        'entry': spec['entry'],
+        'canMove': True,
+        'hate': 1,
+        'level': lv,
+        'quality': 1,
+        'starlv': 1,
+        'maxHp': hp,
+        'attack': atk,
+        'physicsDefence': 8 + (lv - 1) * 2,
+        'spellDefence': 8 + (lv - 1) * 2,
+        'critRate': 1000,
+        'critDmg': 15000,
+        'hitRate': 10000,
+        'beHealMod': 10000,
+        'healMod': 10000,
+        'attackSpeed': 1.0,
+        'energyRecoverOnAttack': 100,
+        'normalSkills': list(spec['normalSkills']),
+        'activeSkill': spec['activeSkill'],
+        'foremostSkill': spec['foremostSkill'],
+        'prewarSkill': spec['prewarSkill'],
+        'prewarSkill2': spec['prewarSkill2'],
+        'prewarSkill3': -1,
+        'prewarSkill4': -1,
+        'backupSkill': -1,
+        'defaultSkill': spec['defaultSkill'],
+        'skillLvList': _make_skill_lvs(all_skills, lv),
+        'version': 1,
+    }
+
+
+def _make_monster_actor(entry: int, hp: int, attack: int,
+                        normal_skills: List[int] = None,
+                        default_skill: int = 162,
+                        active_skill: int = -1,
+                        physics_def: int = 10,
+                        spell_def: int = 10,
+                        crit_rate: int = 500,
+                        crit_dmg: int = 15000,
+                        hit_rate: int = 9000,
+                        level: int = 1) -> Dict[str, Any]:
+    return {
+        'isCard': False,
+        'curHp': hp,
+        'radius': 0.5,
+        'entry': entry,
+        'canMove': True,
+        'hate': 1,
+        'level': level,
+        'quality': 1,
+        'starlv': 1,
+        'maxHp': hp,
+        'attack': attack,
+        'physicsDefence': physics_def,
+        'spellDefence': spell_def,
+        'critRate': crit_rate,
+        'critDmg': crit_dmg,
+        'hitRate': hit_rate,
+        'beHealMod': 10000,
+        'healMod': 10000,
+        'attackSpeed': 1.0,
+        'energyRecoverOnAttack': 80,
+        'normalSkills': list(normal_skills or [162]),
+        'activeSkill': active_skill,
+        'foremostSkill': -1,
+        'prewarSkill': -1,
+        'prewarSkill2': -1,
+        'prewarSkill3': -1,
+        'prewarSkill4': -1,
+        'backupSkill': -1,
+        'defaultSkill': default_skill,
+        'skillLvList': _make_skill_lvs(list(normal_skills or [162]) + [active_skill, default_skill], level),
+        'version': 1,
+    }
+
+
+def decode_c2s_duplicate_combat(payload: bytes) -> Dict[str, Any]:
+    r = codec.FastBufReader(payload)
+    r.i64()  # userid
+    r.i32()  # key
+    r.i32()  # protocolKey
+    dup_data = {
+        'dupEntry': r.i32(),
+        'dupType': r.i32(),
+        'trenchEntry': r.i32(),
+        'battleEntry': r.i32(),
+        'stage': r.u8(),
+        'grade': r.u8(),
+    }
+    cnt = r.i16()
+    card_ids = [r.i64() for _ in range(cnt)]
+    friend_id = r.i64()
+    start_time = r.u32()
+    step = r.i32()
+    return {
+        'dupData': dup_data,
+        'cardPosList': card_ids,
+        'friendUserId': friend_id,
+        'start_time': start_time,
+        'step': step,
+    }
+
+
+def build_s2c_duplicate_combat(req: Dict[str, Any]) -> bytes:
+    cids = req.get('cardPosList') or [1001, 1002, 1003, 1004]
+    attacker_actors = [_make_hero_actor(cid) for cid in cids]
+    trench_id = int(req.get('dupData', {}).get('trenchEntry', 0))
+    trench_cfg = TRENCH_MONSTERS.get(trench_id)
+    if trench_cfg:
+        wave_cnt = trench_cfg['waves']
+        specs = trench_cfg['monsters']
+    else:
+        wave_cnt = 3
+        specs = [
+            {'entry': 4, 'hp': 200, 'attack': 18, 'normalSkills': [162], 'defaultSkill': 162, 'activeSkill': -1},
+            {'entry': 5, 'hp': 182, 'attack': 16, 'normalSkills': [162], 'defaultSkill': 162, 'activeSkill': -1},
+        ]
+    wave = {
+        'actor': [
+            _make_monster_actor(
+                m['entry'], m['hp'], m['attack'],
+                m.get('normalSkills'), m.get('defaultSkill', 162), m.get('activeSkill', -1),
+                m.get('physicsDefence', 10), m.get('spellDefence', 10),
+                m.get('critRate', 500), m.get('critDmg', 15000), m.get('hitRate', 9000),
+                m.get('level', 1),
+            )
+            for m in specs
+        ]
+    }
+    payload = fastbuf_auto.encode_class('S2C_DuplicateCombat', {
+        'result': 0,
+        'dupData': req['dupData'],
+        'combat_data': {
+            'seed': 12345,
+            'attacker': {'actor': attacker_actors},
+            'defenderList': [wave for _ in range(wave_cnt)],
+        },
+        'phyForce': 114,
+        'gold': 100000,
+        'stone': 10000,
+        'step': req.get('step', 0),
+    })
+    return codec.Frame(opcode=66, payload=payload).pack()
+
+
+def decode_c2s_duplicate_end(payload: bytes) -> Dict[str, Any]:
+    r = codec.FastBufReader(payload)
+    r.i64()
+    r.i32()
+    r.i32()
+    res = r.bool()
+    dmg = int.from_bytes(r._take(8), 'little')
+    deaths = r.i32()
+    duration = r.i32()
+    return {'result': res, 'damage_amount': dmg, 'deaths': deaths, 'time': duration}
+
+
+def build_s2c_duplicate_end(last_dup: Dict[str, Any], passed: bool = True,
+                            combat_cards: List[int] = None) -> bytes:
+    dup_out = dict(last_dup)
+    updated_cards = []
+    if passed:
+        dup_out['grade'] = 3
+        trench = int(dup_out.get('trenchEntry', 0))
+        PROGRESS_STATE['passed'][str(trench)] = 3
+        if trench + 1 > int(PROGRESS_STATE.get('normalProgress', 0)):
+            PROGRESS_STATE['normalProgress'] = trench + 1
+
+        # Player XP & leveling
+        u_lv = int(PROGRESS_STATE.get('level', 1))
+        u_exp = int(PROGRESS_STATE.get('exp', 0)) + 16
+        while u_lv < 99:
+            need = USER_LV_EXP.get(u_lv, u_lv * 10)
+            if u_exp >= need:
+                u_exp -= need
+                u_lv += 1
+                add_phy = USER_PHY_TABLE.get(u_lv, {}).get('add', 14)
+                PROGRESS_STATE['phyForce'] = int(PROGRESS_STATE.get('phyForce', 60)) + add_phy
+            else:
+                break
+        PROGRESS_STATE['level'] = u_lv
+        PROGRESS_STATE['exp'] = u_exp
+        PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + 200
+        PROGRESS_STATE['phyForce'] = max(0, int(PROGRESS_STATE.get('phyForce', 120)) - 6)
+
+        # Card XP & leveling (capped at player level)
+        now = int(time.time())
+        cids = combat_cards or [1001, 1002, 1003, 1004]
+        cards_state = PROGRESS_STATE.setdefault('cards', {})
+        for cid in cids:
+            cs = cards_state.setdefault(str(cid), {'level': 1, 'curExp': 0})
+            c_lv = int(cs.get('level', 1))
+            c_exp = int(cs.get('curExp', 0)) + 30
+            while c_lv < u_lv:
+                need = CARD_LV_EXP.get(c_lv, c_lv * 20)
+                if c_exp >= need:
+                    c_exp -= need
+                    c_lv += 1
+                else:
+                    break
+            cs['level'] = c_lv
+            cs['curExp'] = c_exp
+            if cid in STARTER_HEROES:
+                updated_cards.append(_build_card_dict(cid, STARTER_HEROES[cid], now))
+
+        save_progress(PROGRESS_STATE)
+
+    payload = fastbuf_auto.encode_class('S2C_DuplicateEndReq', {
+        'result': 0,
+        'dupData': dup_out,
+        'reward': {
+            'gold': 200,
+            'exp': 16,
+            'card_exp': 30,
+        },
+        'grade': 3 if passed else 0,
+        'is_pass': passed,
+        'level': int(PROGRESS_STATE.get('level', 1)),
+        'exp': int(PROGRESS_STATE.get('exp', 0)),
+        'phyForce': int(PROGRESS_STATE.get('phyForce', 120)),
+        'cards': updated_cards,
+    })
+    return codec.Frame(opcode=354, payload=payload).pack()
+
+
+def build_s2c_duplicate_progress() -> bytes:
+    payload = fastbuf_auto.encode_class('S2C_GetDuplicateProgress', {
+        'result': 0,
+        'normalProgress': int(PROGRESS_STATE.get('normalProgress', 0)),
+    })
+    return codec.Frame(opcode=68, payload=payload).pack()
+
+
+def build_s2c_duplicate_remain(dup_type: int = 0, dup_entry: int = 0) -> bytes:
+    allowed = DUP_CHAPTER_TRENCHES.get(dup_entry)
+    remain_list = [
+        {'entry': int(k), 'remain': 99, 'grade': int(v), 'buy_times': 0}
+        for k, v in PROGRESS_STATE.get('passed', {}).items()
+        if allowed is None or int(k) in allowed
+    ]
+    payload = fastbuf_auto.encode_class('S2C_GetDuplicateRemain', {
+        'result': 0,
+        'dupType': dup_type,
+        'dupEntry': dup_entry,
+        'remainList': remain_list,
+    })
+    return codec.Frame(opcode=70, payload=payload).pack()
+
+
+def build_s2c_pick_duplicate_reward(payload: bytes) -> bytes:
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    dup_entry = r.i32()
+    dup_type = r.i32()
+    pick_star = r.i32()
+    bonus_gold = 5000
+    bonus_stone = 200
+    PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + bonus_gold
+    PROGRESS_STATE['stone'] = int(PROGRESS_STATE.get('stone', 10000)) + bonus_stone
+    reward_items = [
+        {'entry': 0, 'num': 2, 'diff': 0},
+        {'entry': 1, 'num': 2, 'diff': 0},
+        {'entry': 2, 'num': 2, 'diff': 0},
+    ]
+    for it in reward_items:
+        add_item(it['entry'], it['num'], save=False)
+    save_progress(PROGRESS_STATE)
+    out = fastbuf_auto.encode_class('S2C_PickDuplicateReward', {
+        'result': 0,
+        'duplicateEntry': dup_entry,
+        'duplicateType': dup_type,
+        'pickStar': pick_star,
+        'gold': bonus_gold,
+        'stone': bonus_stone,
+        'itemList': reward_items,
+    })
+    return codec.Frame(opcode=788, payload=out).pack()
+
+
+def build_s2c_get_skill_point() -> bytes:
+    pts = int(PROGRESS_STATE.get('skillPoint', 10))
+    payload = fastbuf_auto.encode_class('S2C_GetSkillPoint', {
+        'result': 0,
+        'skillPoint': {
+            'totalPoint': pts,
+            'passTime': 0,
+            'maxPoint': 10,
+            'buyCount': 0,
+        },
+    })
+    return codec.Frame(opcode=916, payload=payload).pack()
+
+
+def _load_hero_pool() -> Dict[int, Dict[str, Any]]:
+    path = os.path.join(_TSV_DIR, 'card_config.tsv.bytes')
+    pool: Dict[int, Dict[str, Any]] = {}
+    if not os.path.exists(path):
+        return pool
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if len(cols) > 65 and cols[0].isdigit():
+                eid = int(cols[0])
+                if eid > 30:
+                    continue
+                equips = tuple(int(cols[c]) if cols[c].lstrip('-').isdigit() else 0 for c in range(15, 21))
+                ns = [int(x) for x in cols[63].split('|') if x.lstrip('-').isdigit()] or [3]
+                ds = int(cols[64]) if cols[64].lstrip('-').isdigit() else ns[0]
+                ac = int(cols[65]) if cols[65].lstrip('-').isdigit() else -1
+                pool[eid] = {
+                    'entry': eid, 'equips': equips, 'normalSkills': ns,
+                    'defaultSkill': ds, 'activeSkill': ac,
+                    'foremostSkill': int(cols[66]) if len(cols) > 66 and cols[66].lstrip('-').isdigit() else -1,
+                    'prewarSkill': int(cols[67]) if len(cols) > 67 and cols[67].lstrip('-').isdigit() else -1,
+                    'prewarSkill2': int(cols[68]) if len(cols) > 68 and cols[68].lstrip('-').isdigit() else -1,
+                }
+    return pool
+
+
+HERO_POOL: Dict[int, Dict[str, Any]] = _load_hero_pool()
+
+
+def _load_lottery_options() -> Dict[int, Dict[str, int]]:
+    path = os.path.join(_TSV_DIR, 'lottery_card_option_config.tsv.bytes')
+    opts: Dict[int, Dict[str, int]] = {}
+    if not os.path.exists(path):
+        return opts
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if len(cols) >= 9 and cols[0].isdigit():
+                oid = int(cols[0])
+                stone = int(cols[4]) if cols[4].isdigit() else 0
+                gold = int(cols[5]) if cols[5].isdigit() else 0
+                cnt = int(cols[6]) if cols[6].isdigit() else 1
+                drop_id = int(cols[7]) if cols[7].lstrip('-').isdigit() else -1
+                last_drop = int(cols[8]) if cols[8].lstrip('-').isdigit() else -1
+                opts[oid] = {
+                    'stone': max(0, stone), 'gold': max(0, gold), 'count': max(1, cnt),
+                    'drop': drop_id, 'last_drop': last_drop if last_drop >= 0 else drop_id,
+                }
+    return opts
+
+
+def _load_drop_tables():
+    schemes: Dict[int, List[int]] = {}
+    groups: Dict[int, Any] = {}
+    pools: Dict[int, Any] = {}
+    s_path = os.path.join(_TSV_DIR, 'drop_scheme_config.tsv.bytes')
+    g_path = os.path.join(_TSV_DIR, 'drop_group_config.tsv.bytes')
+    p_path = os.path.join(_TSV_DIR, 'drop_pool_config.tsv.bytes')
+    if os.path.exists(s_path):
+        with open(s_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) >= 4 and c[0].isdigit():
+                    schemes[int(c[0])] = [int(x) for x in c[3].split('|') if x.isdigit()]
+    if os.path.exists(g_path):
+        with open(g_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) >= 3 and c[0].isdigit():
+                    w = int(c[1]) if c[1].isdigit() else 1
+                    pids = [int(x) for x in c[2].split('|') if x.isdigit()]
+                    groups[int(c[0])] = (max(1, w), pids)
+    if os.path.exists(p_path):
+        with open(p_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) >= 4 and c[0].isdigit():
+                    dtype = int(c[1]) if c[1].lstrip('-').isdigit() else 22
+                    items = [int(x) for x in c[2].split('|') if x.isdigit()]
+                    num = int(c[3]) if c[3].isdigit() else 1
+                    pools[int(c[0])] = (dtype, items, max(1, num))
+    return schemes, groups, pools
+
+
+def _load_hero_shards() -> Dict[int, int]:
+    card_names: Dict[str, int] = {}
+    c_path = os.path.join(_TSV_DIR, 'card_config.tsv.bytes')
+    i_path = os.path.join(_TSV_DIR, 'item_config.tsv.bytes')
+    if os.path.exists(c_path):
+        with open(c_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 2 and c[0].isdigit():
+                    card_names[c[2].strip()] = int(c[0])
+    shards: Dict[int, int] = {}
+    if os.path.exists(i_path):
+        with open(i_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 10 and c[0].isdigit() and c[10] == '3' and c[1].startswith('碎片-'):
+                    hname = c[1][3:].strip()
+                    if hname in card_names:
+                        shards[card_names[hname]] = int(c[0])
+    return shards
+
+
+LOTTERY_OPTIONS: Dict[int, Dict[str, int]] = _load_lottery_options()
+DROP_SCHEMES, DROP_GROUPS, DROP_POOLS = _load_drop_tables()
+HERO_SHARDS: Dict[int, int] = _load_hero_shards()
+
+
+def _add_item(entry: int, num: int) -> None:
+    if entry < 0 or num <= 0:
+        return
+    items = PROGRESS_STATE.setdefault('items', {})
+    items[str(entry)] = int(items.get(str(entry), 0)) + int(num)
+
+
+def build_s2c_get_item_list() -> bytes:
+    items = PROGRESS_STATE.get('items', {})
+    item_list = [{'entry': int(k), 'num': int(v), 'diff': 0} for k, v in items.items() if int(v) > 0]
+    payload = fastbuf_auto.encode_class('S2C_GetItemList', {
+        'result': 0,
+        'itemList': item_list,
+    })
+    return codec.Frame(opcode=880, payload=payload).pack()
+
+
+def _get_card_spec(cid: int) -> Dict[str, Any]:
+    if cid in STARTER_HEROES:
+        return STARTER_HEROES[cid]
+    cstate = PROGRESS_STATE.get('cards', {}).get(str(cid), {})
+    entry = int(cstate.get('entry', 0))
+    return HERO_POOL.get(entry, STARTER_HEROES[1001])
+
+
+def build_card_bag_payload_v2() -> bytes:
+    cards = []
+    slots = []
+    now = int(time.time())
+    cards_state = PROGRESS_STATE.get('cards', {})
+    for cid_str in cards_state:
+        cid = int(cid_str)
+        spec = _get_card_spec(cid)
+        cdict = _build_card_dict(cid, spec, now)
+        lv = cdict['cardInfo']['level']
+        cards.append(cdict)
+        slots.append({
+            'cardEntry': spec['entry'],
+            'parts': [{'level': lv, 'exp': 0} for _ in range(6)],
+        })
+    return fastbuf_auto.encode_class('S2C_GetCardBag', {
+        'cardList': cards,
+        'cardEquipSlots': slots,
+    })
+
+
+def build_s2c_draw_lottery_card(payload: bytes) -> bytes:
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    lottery_entry = r.i32()
+    option_entry = r.i32()
+    is_cost_niudan = r.bool()
+    is_free = r.bool()
+    use_ticket = r.bool()
+    step = r.i32()
+
+    opt = LOTTERY_OPTIONS.get(option_entry, {'stone': 1800 if option_entry == 1 else 0, 'gold': 0, 'count': 10 if option_entry in (1, 3, 5, 7) else 1})
+    count = opt['count']
+    if not is_free:
+        if opt['stone'] > 0:
+            PROGRESS_STATE['stone'] = max(0, int(PROGRESS_STATE.get('stone', 10000)) - opt['stone'])
+        if opt['gold'] > 0:
+            PROGRESS_STATE['gold'] = max(0, int(PROGRESS_STATE.get('gold', 100000)) - opt['gold'])
+
+    now = int(time.time())
+    pool_entries = list(HERO_POOL.keys()) or [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    cards_state = PROGRESS_STATE.setdefault('cards', {})
+    owned_entries = {
+        int(v.get('entry', STARTER_HEROES[int(k)]['entry'] if int(k) in STARTER_HEROES else -1))
+        for k, v in cards_state.items()
+    }
+
+    reward_list = []
+    for i in range(count):
+        scheme_id = opt.get('last_drop', -1) if (count == 10 and i == 9) else opt.get('drop', -1)
+        gids = [g for g in DROP_SCHEMES.get(scheme_id, []) if g in DROP_GROUPS]
+        if gids:
+            weights = [DROP_GROUPS[g][0] for g in gids]
+            chosen_gid = random.choices(gids, weights=weights, k=1)[0]
+            pids = [p for p in DROP_GROUPS[chosen_gid][1] if p in DROP_POOLS]
+            dtype, entries, num = DROP_POOLS[random.choice(pids)] if pids else (1, pool_entries, 1)
+            picked = random.choice(entries) if entries else random.choice(pool_entries)
+        else:
+            dtype, picked, num = (1, random.choice(pool_entries), 1) if (i % 3 == 0 or count == 1) else (22, 704, 1)
+
+        if dtype == 1:
+            eid = picked
+            if eid not in owned_entries:
+                new_cid = max([int(k) for k in cards_state.keys()] + [1004]) + 1
+                cards_state[str(new_cid)] = {'entry': eid, 'level': 1, 'curExp': 0, 'skills': [1, 1, 1, 1]}
+                owned_entries.add(eid)
+                cdict = _build_card_dict(new_cid, HERO_POOL.get(eid, STARTER_HEROES[1001]), now)
+                reward_list.append({
+                    'card': {'newCard': [cdict], 'newItem': []},
+                    'item': {'entry': -1, 'num': 0, 'diff': 0},
+                    'stone': 0,
+                })
+            else:
+                shard_id = HERO_SHARDS.get(eid, 704)
+                shard_num = 7
+                _add_item(shard_id, shard_num)
+                reward_list.append({
+                    'card': {'newCard': [], 'newItem': [{'entry': shard_id, 'num': shard_num, 'diff': 0}]},
+                    'item': {'entry': -1, 'num': 0, 'diff': 0},
+                    'stone': 0,
+                })
+        else:
+            _add_item(picked, num)
+            reward_list.append({
+                'card': {'newCard': [], 'newItem': []},
+                'item': {'entry': picked, 'num': num, 'diff': 0},
+                'stone': 0,
+            })
+
+    save_progress(PROGRESS_STATE)
+    out = fastbuf_auto.encode_class('S2C_DrawLotteryCard', {
+        'result': 0,
+        'lotteryEntry': lottery_entry,
+        'optionEntry': option_entry,
+        'isCostNiudan': is_cost_niudan,
+        'rewardList': reward_list,
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'stone': int(PROGRESS_STATE.get('stone', 10000)),
+        'isFree': is_free,
+        'freeCd': 0,
+        'itemList': [],
+        'free_count': 1,
+        'ticket': {'entry': -1, 'num': 0, 'diff': 0},
+        'step': step,
+        'progress': 0,
+        'gold_week_num': 0,
+    })
+    return codec.Frame(opcode=278, payload=out).pack()
+
+
+def _load_item_meta() -> Dict[int, Dict[str, int]]:
+    path = os.path.join(_TSV_DIR, 'item_config.tsv.bytes')
+    meta: Dict[int, Dict[str, int]] = {}
+    if not os.path.exists(path):
+        return meta
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if not cols or not cols[0].isdigit():
+                continue
+            eid = int(cols[0])
+            itype = int(cols[10]) if len(cols) > 10 and cols[10].lstrip('-').isdigit() else 0
+            sell_type = int(cols[14]) if len(cols) > 14 and cols[14].lstrip('-').isdigit() else 0
+            sell_price = int(cols[15]) if len(cols) > 15 and cols[15].lstrip('-').isdigit() else 50
+            param0 = int(cols[19]) if len(cols) > 19 and cols[19].lstrip('-').isdigit() else 0
+            meta[eid] = {
+                'type': itype,
+                'sell_type': sell_type,
+                'sell_price': max(1, sell_price),
+                'param0': param0,
+            }
+    return meta
+
+
+ITEM_META: Dict[int, Dict[str, int]] = _load_item_meta()
+
+
+def add_item(entry: int, num: int = 1, save: bool = True) -> int:
+    if entry < 0 or num <= 0:
+        return 0
+    items = PROGRESS_STATE.setdefault('items', {})
+    key = str(entry)
+    new_num = int(items.get(key, 0)) + int(num)
+    items[key] = new_num
+    if save:
+        save_progress(PROGRESS_STATE)
+    return new_num
+
+
+def consume_item(entry: int, num: int = 1, save: bool = True) -> int:
+    items = PROGRESS_STATE.setdefault('items', {})
+    key = str(entry)
+    cur = int(items.get(key, 0))
+    if cur <= 0 or num <= 0:
+        return max(0, cur)
+    rem = max(0, cur - int(num))
+    if rem == 0:
+        items.pop(key, None)
+    else:
+        items[key] = rem
+    if save:
+        save_progress(PROGRESS_STATE)
+    return rem
+
+
+def build_s2c_get_item_list() -> bytes:
+    items_state = PROGRESS_STATE.get('items', {})
+    item_list = [
+        {'entry': int(k), 'num': int(v), 'diff': 0}
+        for k, v in sorted(items_state.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0)
+        if str(k).lstrip('-').isdigit() and int(v) > 0
+    ]
+    payload = fastbuf_auto.encode_class('S2C_GetItemList', {
+        'result': 0,
+        'itemList': item_list,
+    })
+    return codec.Frame(opcode=880, payload=payload).pack()
+
+
+def build_s2c_get_bag_item_alter() -> bytes:
+    payload = fastbuf_auto.encode_class('S2C_GetBagItemAlter', {
+        'result': 0,
+        'activetimes': [],
+    })
+    return codec.Frame(opcode=2421, payload=payload).pack()
+
+
+def build_s2c_sell_item(payload: bytes) -> bytes:
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    cnt = r.i16()
+    updated_items = []
+    gain_gold = 0
+    for _ in range(cnt):
+        entry = r.i32()
+        num = r.i32()
+        _diff = r.i32()
+        cur = int(PROGRESS_STATE.get('items', {}).get(str(entry), 0))
+        sell_cnt = min(cur, max(0, num))
+        rem = consume_item(entry, sell_cnt, save=False)
+        price = ITEM_META.get(entry, {}).get('sell_price', 100)
+        gain_gold += price * sell_cnt
+        updated_items.append({'entry': entry, 'num': rem, 'diff': -sell_cnt})
+    PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + gain_gold
+    save_progress(PROGRESS_STATE)
+    out = fastbuf_auto.encode_class('S2C_SellItem', {
+        'result': 0,
+        'gold': int(PROGRESS_STATE['gold']),
+        'items': updated_items,
+        'stone': int(PROGRESS_STATE.get('stone', 10000)),
+    })
+    return codec.Frame(opcode=884, payload=out).pack()
+
+
+def build_s2c_use_item(payload: bytes) -> bytes:
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    item_entry = r.i32()
+    use_num = max(1, r.i32())
+    _card_id = r.i64()
+    _part = r.i32()
+    _index = r.i32()
+    cur = int(PROGRESS_STATE.get('items', {}).get(str(item_entry), 0))
+    actual = min(cur, use_num) if cur > 0 else 0
+    rem = consume_item(item_entry, actual, save=False)
+    meta = ITEM_META.get(item_entry, {})
+    itype = meta.get('type', 0)
+    param0 = meta.get('param0', 0)
+    if actual > 0:
+        if itype == 5:  # 小金龙等金币道具
+            PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + max(1000, param0) * actual
+        elif itype == 21:  # 体力卡
+            PROGRESS_STATE['phyForce'] = int(PROGRESS_STATE.get('phyForce', 120)) + max(20, param0) * actual
+    save_progress(PROGRESS_STATE)
+    out = fastbuf_auto.encode_class('S2C_UseItem', {
+        'result': 0,
+        'useItem': {'entry': item_entry, 'num': rem, 'diff': -actual},
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'changeCard': [],
+        'phy': int(PROGRESS_STATE.get('phyForce', 120)),
+        'consumeItem': {'entry': -1, 'num': 0, 'diff': 0},
+    })
+    return codec.Frame(opcode=882, payload=out).pack()
+
+
+def _load_card_combine_rules() -> Dict[int, Dict[str, int]]:
+    init_stars: Dict[int, int] = {}
+    c_path = os.path.join(_TSV_DIR, 'card_config.tsv.bytes')
+    if os.path.exists(c_path):
+        with open(c_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 55 and c[0].isdigit() and c[55].isdigit():
+                    init_stars[int(c[0])] = int(c[55])
+    rules: Dict[int, Dict[str, int]] = {}
+    ex_path = os.path.join(_TSV_DIR, 'card_ex_config.tsv.bytes')
+    if os.path.exists(ex_path):
+        with open(ex_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 5 and c[1].isdigit() and c[2].isdigit() and c[3].isdigit() and c[4].isdigit():
+                    ce = int(c[1])
+                    star = int(c[2])
+                    if ce not in rules or star == init_stars.get(ce, 1):
+                        rules[ce] = {
+                            'item_entry': int(c[3]),
+                            'need_num': max(1, int(c[4])),
+                            'star': star,
+                        }
+    return rules
+
+
+CARD_COMBINE_RULES: Dict[int, Dict[str, int]] = _load_card_combine_rules()
+
+
+def build_s2c_item_machining(payload: bytes) -> bytes:
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    mtype = r.i32()
+    entry = r.i32()
+    count = max(1, r.i32())
+
+    new_cards_out: List[Dict[str, Any]] = []
+    change_items: List[Dict[str, int]] = []
+
+    if mtype == 0:
+        rule = CARD_COMBINE_RULES.get(entry, {})
+        shard_entry = rule.get('item_entry', HERO_SHARDS.get(entry, 704))
+        need_num = rule.get('need_num', 10) * count
+        cur_shards = int(PROGRESS_STATE.get('items', {}).get(str(shard_entry), 0))
+        actual = min(cur_shards, need_num) if cur_shards > 0 else 0
+        rem = consume_item(shard_entry, actual, save=False)
+        change_items.append({'entry': shard_entry, 'num': rem, 'diff': -actual})
+
+        cards_state = PROGRESS_STATE.setdefault('cards', {})
+        owned_entries = {
+            STARTER_HEROES[int(k)]['entry'] if int(k) in STARTER_HEROES else int(v.get('entry', 0))
+            for k, v in cards_state.items()
+        }
+        now = int(time.time())
+        if entry not in owned_entries:
+            new_cid = max([int(k) for k in cards_state.keys()] + [1004]) + 1
+            cards_state[str(new_cid)] = {'entry': entry, 'level': 1, 'curExp': 0, 'skills': [1, 1, 1, 1]}
+            cdict = _build_card_dict(new_cid, HERO_POOL.get(entry, STARTER_HEROES[1001]), now)
+            new_cards_out.append({'newCard': [cdict], 'newItem': []})
+        else:
+            # Duplicate synthesis fallback: grant shards as item reward
+            new_cards_out.append({'newCard': [], 'newItem': [{'entry': shard_entry, 'num': 7, 'diff': 0}]})
+            add_item(shard_entry, 7, save=False)
+
+    save_progress(PROGRESS_STATE)
+    out = fastbuf_auto.encode_class('S2C_ItemMachining', {
+        'result': 0,
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'newCard': new_cards_out,
+        'changeItems': change_items,
+    })
+    return codec.Frame(opcode=898, payload=out).pack()
+
+
+def _load_card_evolve_rules() -> Dict[tuple, Dict[str, int]]:
+    rules: Dict[tuple, Dict[str, int]] = {}
+    ex_path = os.path.join(_TSV_DIR, 'card_ex_config.tsv.bytes')
+    if os.path.exists(ex_path):
+        with open(ex_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 17 and c[1].isdigit() and c[2].isdigit() and c[3].isdigit() and c[5].lstrip('-').isdigit():
+                    ce = int(c[1])
+                    star = int(c[2])
+                    need_num = int(c[5])
+                    need_gold = int(c[17]) if c[17].lstrip('-').isdigit() else 10000
+                    if need_num > 0:
+                        rules[(ce, star)] = {
+                            'item_entry': int(c[3]),
+                            'need_num': need_num,
+                            'need_gold': max(0, need_gold),
+                        }
+    return rules
+
+
+CARD_EVOLVE_RULES: Dict[tuple, Dict[str, int]] = _load_card_evolve_rules()
+
+
+def build_s2c_req_card_evolve(payload: bytes) -> bytes:
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    card_id = r.i64()
+
+    cards_state = PROGRESS_STATE.setdefault('cards', {})
+    cstate = cards_state.setdefault(str(card_id), {'level': 1, 'curExp': 0})
+    spec = _get_card_spec(card_id)
+    entry = int(spec['entry'])
+    cur_star = int(cstate.get('starLv', 1))
+    rule = CARD_EVOLVE_RULES.get((entry, cur_star), {})
+    shard_entry = rule.get('item_entry', HERO_SHARDS.get(entry, 704))
+    need_num = rule.get('need_num', 20)
+    need_gold = rule.get('need_gold', 10000)
+
+    cur_shards = int(PROGRESS_STATE.get('items', {}).get(str(shard_entry), 0))
+    actual = min(cur_shards, need_num) if cur_shards > 0 else 0
+    rem = consume_item(shard_entry, actual, save=False)
+    PROGRESS_STATE['gold'] = max(0, int(PROGRESS_STATE.get('gold', 100000)) - need_gold)
+    cstate['starLv'] = min(5, cur_star + 1)
+    save_progress(PROGRESS_STATE)
+
+    cdict = _build_card_dict(card_id, spec, int(time.time()))
+    out = fastbuf_auto.encode_class('S2C_ReqCardEvolve', {
+        'result': 0,
+        'cardInfo': cdict,
+        'gold': int(PROGRESS_STATE['gold']),
+        'changeItems': [{'entry': shard_entry, 'num': rem, 'diff': -actual}],
+    })
+    return codec.Frame(opcode=32, payload=out).pack()
+
+
+def _load_pay_products() -> Dict[str, Dict[str, Any]]:
+    products: Dict[str, Dict[str, Any]] = {}
+    p1 = os.path.join(_TSV_DIR, 'pay_order_config.tsv.bytes')
+    if os.path.exists(p1):
+        with open(p1, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 6 and c[2].strip():
+                    pid = c[2].strip()
+                    pts = int(c[4]) if c[4].lstrip('-').isdigit() else 0
+                    bonus = int(c[5]) if c[5].lstrip('-').isdigit() else 0
+                    products[pid] = {'points': max(0, pts), 'bonus': max(0, bonus), 'items': []}
+    p2 = os.path.join(_TSV_DIR, 'pay_order_add_config.tsv.bytes')
+    if os.path.exists(p2):
+        with open(p2, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 8 and c[2].strip():
+                    pid = c[2].strip()
+                    iid = int(c[7]) if c[7].lstrip('-').isdigit() else -1
+                    icnt = int(c[8]) if c[8].lstrip('-').isdigit() else 0
+                    entry = products.setdefault(pid, {'points': 60, 'bonus': 0, 'items': []})
+                    if iid >= 0 and icnt > 0:
+                        entry['items'].append((iid, icnt))
+    p3 = os.path.join(_TSV_DIR, 'offline_pay_order_config.tsv.bytes')
+    if os.path.exists(p3):
+        with open(p3, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 3 and c[1].strip():
+                    pid = c[1].strip()
+                    pts = int(c[3]) if c[3].lstrip('-').isdigit() else 0
+                    products.setdefault(pid, {'points': max(0, pts), 'bonus': 0, 'items': []})
+    return products
+
+
+PAY_PRODUCTS: Dict[str, Dict[str, Any]] = _load_pay_products()
+ORDERS_STATE: Dict[str, Dict[str, Any]] = {}
+
+
+def build_s2c_req_pay_order_id(payload: bytes) -> bytes:
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    _platform = r.i32()
+    goods_id = r.string()
+    buy_count = max(1, r.i32())
+    _channel_id = r.i32()
+    _device_id = r.string()
+    order_key = r.i32()
+
+    order_id = f"ORD|{goods_id}|{buy_count}|{int(time.time() * 1000)}|{order_key}"
+    ORDERS_STATE[order_id] = {'goodsId': goods_id, 'buyCount': buy_count}
+
+    out = fastbuf_auto.encode_class('S2C_ReqPayOrderId', {
+        'result': 0,
+        'orderId': order_id,
+        'goodsId': goods_id,
+        'orderKey': order_key,
+    })
+    return codec.Frame(opcode=576, payload=out).pack()
+
+
+def build_s2c_req_query_order_id(payload: bytes) -> bytes:
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    _platform = r.i32()
+    order_id = r.string()
+    add_points = r.i32()
+
+    settled = PROGRESS_STATE.setdefault('settledOrders', [])
+    total_stone = 0
+    if order_id not in settled:
+        oinfo = ORDERS_STATE.get(order_id)
+        if not oinfo and order_id.startswith('ORD|'):
+            parts = order_id.split('|')
+            oinfo = {'goodsId': parts[1] if len(parts) > 1 else '', 'buyCount': int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1}
+        goods_id = oinfo['goodsId'] if oinfo else order_id
+        buy_count = oinfo['buyCount'] if oinfo else 1
+
+        prod = PAY_PRODUCTS.get(goods_id)
+        if prod:
+            total_stone = (prod['points'] + prod['bonus']) * buy_count
+            for iid, icnt in prod.get('items', []):
+                add_item(iid, icnt * buy_count, save=False)
+        else:
+            total_stone = max(60, add_points)
+
+        PROGRESS_STATE['stone'] = int(PROGRESS_STATE.get('stone', 10000)) + total_stone
+        PROGRESS_STATE['vipExp'] = int(PROGRESS_STATE.get('vipExp', 0)) + total_stone
+        if goods_id:
+            cp = PROGRESS_STATE.setdefault('chargedProducts', [])
+            if goods_id not in cp:
+                cp.append(goods_id)
+        settled.append(order_id)
+        if len(settled) > 200:
+            del settled[:-100]
+        save_progress(PROGRESS_STATE)
+
+    vip_exp = int(PROGRESS_STATE.get('vipExp', 0))
+    vip_lv = min(15, 1 + vip_exp // 500)
+    cp_list = '|'.join(PROGRESS_STATE.get('chargedProducts', []))
+
+    out = fastbuf_auto.encode_class('S2C_ReqQueryOrderId', {
+        'result': 0,
+        'orderId': order_id,
+        'stone': int(PROGRESS_STATE.get('stone', 10000)),
+        'addPoints': total_stone,
+        'vip_data': {'vip_lv': vip_lv, 'vip_1_time': 0, 'vip_2_time': 0},
+        'vip_level': {
+            'change_stone': total_stone,
+            'vip_value': vip_exp,
+            'level': vip_lv,
+            'dup_smash_times': 50,
+            'phyforce_buy_times': 0,
+            'max_phy_buy_times': 20,
+            'buy_phy_cost': 50,
+            'void_tower': 5,
+            'dungeons_1_times': 5,
+            'dungeons_2_times': 5,
+            'add_skill_point_max': 10,
+            'shake_gold_count': 20,
+            'buyAttackCount': 10,
+            'attackCount': 10,
+            'auto_equip_lv_up_count': 10,
+            'surplus_reset_count': 5,
+            'cur_refresh_count': 10,
+            'buyLoLAttackCount': 10,
+            'attackLoLCount': 10,
+        },
+        'phyforce_buy_times': 0,
+        'fristChargeReward': 1,
+        'charge_product_id_list': cp_list,
+    })
+    return codec.Frame(opcode=578, payload=out).pack()

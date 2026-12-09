@@ -28,11 +28,20 @@ import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import battle_data
+import codec
+import fastbuf_auto
+from opcodes import OPCODE_NAMES
+
+LAST_DUP_DATA = {'dupEntry': 0, 'dupType': 0, 'trenchEntry': 0, 'battleEntry': 0, 'stage': 0, 'grade': 0}
+LAST_COMBAT_CARDS = [1001, 1002, 1003, 1004]
 
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 LOG_FILE = None
@@ -46,18 +55,45 @@ def log(line):
             f.write(line + '\n')
 
 
-def server_list_payload():
-    # Format guessed from the rest of the backend ({"code":..,"data":..,"message":..}).
-    # Adjust the field names once the client's ParseServerList is traced.
+def server_list_payload(host='192.168.1.13', port=8080):
     return {
-        'code': 0,
-        'data': {
-            'server_list': [
-                {'server_id': 1, 'server_name': 'Local-1', 'server_ip': '127.0.0.1',
-                 'server_port': 8080, 'status': 0, 'recommend': 1},
-            ]
+        'GameConfigInfo': {
+            'GameId': 67,
+            'GameName': 'MT2',
+            'PatchUrl': '',
+            'UpdateUrl': '',
+            'ShareUrl': '',
+            'PlayerInfoUrl': '',
+            'CommunityUrl': '',
+            'ChatUrl': '',
+            'NoticeUrl': 'http://%s:%d/notice.json' % (host, port),
+            'ConfigUrl': '',
+            'ServerInfoUrl': '',
+            'HorseRaceUrl': '',
+            'KongJianUrl': '',
+            'JingLingUrl': '',
+            'MoreGameUrl': 'true|true',
+            'MoreGameVersion': '',
+            'MoreGameSwitch': '',
+            'IsAuth': 0,
+            'ServerMaxIndex': 1,
+            'HttpetHost': 'http://%s:%d/ransmit.cgi' % (host, port),
+            'otherMit': '',
         },
-        'message': '',
+        'GameServerInfo': [
+            {
+                'I': 1,
+                'D': '1',
+                'N': 'Local-1',
+                'P': host,
+                'T': str(port),
+                'S': 2,
+                'B': host,
+                'A': '一区',
+                'C': '1',
+                'white': '',
+            }
+        ],
     }
 
 
@@ -123,7 +159,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Upgrade', '').lower() == 'websocket':
             return self._websocket()
         path = self.path.split('?', 1)[0]
-        if path in ('/', '/serverlist', '/serverlist/'):
+        if path in ('/', '/serverlist', '/serverlist/') or re.match(r'^/\d+/[^/]+/\d+/?$', path):
             log('HTTP GET %s -> server list' % self.path)
             return self._json(server_list_payload())
         if path.startswith('/plt/'):
@@ -137,6 +173,8 @@ class Handler(BaseHTTPRequestHandler):
                         channel_id = v
             log('HTTP GET %s -> role list open_id=%s channel_id=%s' % (self.path, open_id, channel_id))
             return self._json(role_list_payload(open_id, channel_id))
+        if path == '/notice.json':
+            return self._json({'code': 0, 'data': []})
         if path in ('/health', '/ping'):
             return self._json({'ok': True})
         log('HTTP GET %s -> 404' % self.path)
@@ -145,7 +183,135 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get('Content-Length') or 0)
         body = self.rfile.read(n) if n else b''
-        log('HTTP POST %s %d bytes: %s' % (self.path, len(body), hexdump(body, 96)))
+        try:
+            raw = base64.b64decode(body.strip(), validate=True)
+            frame = codec.parse_frame(raw)
+            op_name = OPCODE_NAMES.get(frame.opcode, 'UNKNOWN')
+            log('HTTP POST %s opcode=%d(%s) len=%d raw_hex=%s' % (
+                self.path, frame.opcode, op_name, len(raw), raw.hex(' ')))
+            resp = None
+            if frame.opcode == codec.OP_C2S_LOGIN:
+                req = codec.decode_c2s_login(frame.payload)
+                log('  -> C2S_Login account=%s mac=%s server_id=%d' % (
+                    req['account_name'], req['mac'], req['server_id']))
+                resp = codec.encode_s2c_login(
+                    userid=10001,
+                    key=123456,
+                    protocol_key=0,
+                    server_time=int(time.time()),
+                    time_zone=8,
+                    newbie=0,
+                    account_name=req['account_name'],
+                    version='2.10.1',
+                    result=0,
+                )
+            elif frame.opcode == codec.OP_C2S_GETUSERINFO:
+                st = battle_data.PROGRESS_STATE
+                lv = int(st.get('level', 1))
+                payload = fastbuf_auto.encode_class('S2C_GetUserInfo', {
+                    'userInfo': {
+                        'name': 'mt2crack1',
+                        'face': 1,
+                        'headEntry': 1,
+                        'level': lv,
+                        'exp': int(st.get('exp', 0)),
+                        'phyForce': int(st.get('phyForce', 60)),
+                        'maxPhyForce': battle_data.get_max_phy_force(lv),
+                        'battlePower': 1000 + (lv - 1) * 200,
+                        'gold': int(st.get('gold', 100000)),
+                        'stone': int(st.get('stone', 10000)),
+                        'normalProgress': int(st.get('normalProgress', 0)),
+                        'newbie_step': 10034,
+                        'guide_dot_step': 10034,
+                    }
+                })
+                resp = codec.Frame(opcode=codec.OP_S2C_GETUSERINFO, payload=payload).pack()
+            elif frame.opcode == 67:  # C2S_GETDUPLICATEPROGRESS
+                resp = battle_data.build_s2c_duplicate_progress()
+            elif frame.opcode == 69:  # C2S_GETDUPLICATEREMAIN
+                r_rem = codec.FastBufReader(frame.payload)
+                r_rem.i64(); r_rem.i32(); r_rem.i32()
+                resp = battle_data.build_s2c_duplicate_remain(r_rem.i32(), r_rem.i32())
+            elif frame.opcode == 787:  # C2S_PICKDUPLICATEREWARD
+                resp = battle_data.build_s2c_pick_duplicate_reward(frame.payload)
+            elif frame.opcode == 915:  # C2S_GETSKILLPOINT
+                resp = battle_data.build_s2c_get_skill_point()
+            elif frame.opcode == codec.OP_C2S_GETGUILDDUPINFO:
+                resp = codec.encode_s2c_get_guild_dup_info()
+            elif frame.opcode == codec.OP_C2S_GETCARDBAG:
+                payload = battle_data.build_card_bag_payload_v2()
+                resp = codec.Frame(opcode=codec.OP_S2C_GETCARDBAG, payload=payload).pack()
+            elif frame.opcode == 277:  # C2S_DRAWLOTTERYCARD
+                resp = battle_data.build_s2c_draw_lottery_card(frame.payload)
+            elif frame.opcode == 873:  # C2S_GETITEMLIST
+                resp = battle_data.build_s2c_get_item_list()
+            elif frame.opcode == 65:  # C2S_DUPLICATECOMBAT
+                req = battle_data.decode_c2s_duplicate_combat(frame.payload)
+                LAST_DUP_DATA.update(req['dupData'])
+                if req['cardPosList']:
+                    LAST_COMBAT_CARDS[:] = req['cardPosList']
+                log('  -> C2S_DuplicateCombat dup=%s cards=%s' % (req['dupData'], req['cardPosList']))
+                resp = battle_data.build_s2c_duplicate_combat(req)
+            elif frame.opcode == 353:  # C2S_DUPLICATEENDREQ
+                end_req = battle_data.decode_c2s_duplicate_end(frame.payload)
+                log('  -> C2S_DuplicateEndReq result=%s dmg=%d deaths=%d time=%d' % (
+                    end_req['result'], end_req['damage_amount'], end_req['deaths'], end_req['time']))
+                resp = battle_data.build_s2c_duplicate_end(LAST_DUP_DATA, passed=True, combat_cards=LAST_COMBAT_CARDS)
+            elif frame.opcode == codec.OP_C2S_GETEQUIPMENTBAG:
+                resp = codec.encode_s2c_get_equipment_bag()
+            elif frame.opcode == 873:  # C2S_GETITEMLIST
+                resp = battle_data.build_s2c_get_item_list()
+            elif frame.opcode == 2420:  # C2S_GETBAGITEMALTER
+                resp = battle_data.build_s2c_get_bag_item_alter()
+            elif frame.opcode == 881:  # C2S_USEITEM
+                resp = battle_data.build_s2c_use_item(frame.payload)
+            elif frame.opcode == 883:  # C2S_SELLITEM
+                resp = battle_data.build_s2c_sell_item(frame.payload)
+            elif frame.opcode == 897:  # C2S_ITEMMACHINING
+                resp = battle_data.build_s2c_item_machining(frame.payload)
+            elif frame.opcode == 25:  # C2S_REQCARDEVOLVE
+                resp = battle_data.build_s2c_req_card_evolve(frame.payload)
+            elif frame.opcode == 569:  # C2S_REQPAYORDERID
+                resp = battle_data.build_s2c_req_pay_order_id(frame.payload)
+            elif frame.opcode == 577:  # C2S_REQQUERYORDERID
+                resp = battle_data.build_s2c_req_query_order_id(frame.payload)
+            elif frame.opcode == codec.OP_C2S_GETCOURAGESHOPINFO:
+                resp = codec.encode_s2c_get_courage_shop_info()
+            elif frame.opcode == 1061:  # C2S_QUERYTXBALANCE
+                st = battle_data.PROGRESS_STATE
+                payload = fastbuf_auto.encode_class('S2C_QueryTxBalance', {
+                    'balance': int(st.get('stone', 10000)),
+                    'phyForce': int(st.get('phyForce', 120)),
+                    'gold': int(st.get('gold', 100000)),
+                })
+                resp = codec.Frame(opcode=1062, payload=payload).pack()
+            elif frame.opcode == 1593:  # C2S_SYNCCHANGEDATA
+                st = battle_data.PROGRESS_STATE
+                payload = fastbuf_auto.encode_class('S2C_SyncChangeData', {
+                    'time': int(time.time()),
+                    'timeZone': 8,
+                    'phyForce': int(st.get('phyForce', 120)),
+                })
+                resp = codec.Frame(opcode=1600, payload=payload).pack()
+            else:
+                resp = fastbuf_auto.encode_auto_response(frame.opcode)
+                if resp is not None:
+                    log('  [AUTO] generated %s response' % op_name)
+
+            if resp is not None:
+                b64_resp = base64.b64encode(resp)
+                resp_frame = codec.parse_frame(resp)
+                resp_name = OPCODE_NAMES.get(resp_frame.opcode, 'UNKNOWN')
+                log('  <- %s(%d) len=%d b64_len=%d' % (resp_name, resp_frame.opcode, len(resp), len(b64_resp)))
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/plain; charset=utf-8')
+                self.send_header('Content-Length', str(len(b64_resp)))
+                self.end_headers()
+                self.wfile.write(b64_resp)
+                return
+        except Exception as e:
+            log('HTTP POST %s %d bytes parse_err=%s raw=%s' % (
+                self.path, len(body), e, hexdump(body, 256)))
         self._json({'code': 0, 'data': {}, 'message': ''})
 
     def _websocket(self):
