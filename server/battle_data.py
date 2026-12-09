@@ -3,13 +3,17 @@ import json
 import os
 import random
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import codec
 import fastbuf_auto
 
 _SAVE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'save_10001.json')
-_TSV_DIR = r'D:\MT2\downloaded-resources\extracted-config-tables'
+_TSV_CANDIDATES = [
+    r'D:\MT2\downloaded-resources\extracted-config-tables',
+    r'D:\MT2\singleplayer\Assets\StreamingAssets\ConfigTables',
+]
+_TSV_DIR = next((p for p in _TSV_CANDIDATES if os.path.isdir(p)), _TSV_CANDIDATES[0])
 
 
 def _load_trench_monsters() -> Dict[int, Dict[str, Any]]:
@@ -131,6 +135,51 @@ def get_max_phy_force(level: int) -> int:
     return USER_PHY_TABLE.get(level, {}).get('max', 59 + level)
 
 
+def _get_card_equips(cstate: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str, int]]:
+    """读取卡牌 6 件装备状态，未持久化时回退到卡牌初始装备与当前等级/品质。"""
+    lv = int(cstate.get('level', 1))
+    quality = int(cstate.get('quality', 1))
+    raw_equips = cstate.get('equips')
+    if isinstance(raw_equips, list) and len(raw_equips) == 6:
+        return [
+            {
+                'part': int(eq.get('part', p)),
+                'entry': int(eq.get('entry', spec['equips'][p])),
+                'quality': int(eq.get('quality', quality)),
+                'lv': int(eq.get('lv', lv)),
+            }
+            for p, eq in enumerate(raw_equips)
+        ]
+    return [
+        {'part': p, 'entry': eq_entry, 'quality': quality, 'lv': lv}
+        for p, eq_entry in enumerate(spec['equips'])
+    ]
+
+
+def _ensure_card_equips(cstate: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str, int]]:
+    equips = _get_card_equips(cstate, spec)
+    cstate['equips'] = equips
+    return equips
+
+
+def _get_card_equip_slots(cstate: Dict[str, Any]) -> List[Dict[str, int]]:
+    """读取卡牌 6 个装备位凝练等级与经验。"""
+    lv = int(cstate.get('level', 1))
+    raw_slots = cstate.get('equipSlots')
+    if isinstance(raw_slots, list) and len(raw_slots) == 6:
+        return [
+            {'level': int(s.get('level', lv)), 'exp': int(s.get('exp', 0))}
+            for s in raw_slots
+        ]
+    return [{'level': lv, 'exp': 0} for _ in range(6)]
+
+
+def _ensure_card_equip_slots(cstate: Dict[str, Any]) -> List[Dict[str, int]]:
+    slots = _get_card_equip_slots(cstate)
+    cstate['equipSlots'] = slots
+    return slots
+
+
 def _build_card_dict(cid: int, spec: Dict[str, Any], now: int) -> Dict[str, Any]:
     cstate = PROGRESS_STATE.get('cards', {}).get(str(cid), {'level': 1, 'curExp': 0})
     lv = int(cstate.get('level', 1))
@@ -138,10 +187,7 @@ def _build_card_dict(cid: int, spec: Dict[str, Any], now: int) -> Dict[str, Any]
     star_lv = int(cstate.get('starLv', 1))
     quality = int(cstate.get('quality', 1))
     skill_lvs = cstate.get('skills', [1, 1, 1, 1])
-    equips = [
-        {'part': p, 'entry': eq_entry, 'quality': quality, 'lv': lv}
-        for p, eq_entry in enumerate(spec['equips'])
-    ]
+    equips = _get_card_equips(cstate, spec)
     skills = [{'skillPos': idx, 'skillLevel': int(skill_lvs[idx]) if idx < len(skill_lvs) else 1} for idx in range(4)]
     suffixes = [{'part': p, 'dayTimes': 0, 'Exp': 0, 'attrInfo': []} for p in range(6)]
     return {
@@ -196,6 +242,11 @@ def load_progress() -> Dict[str, Any]:
                 data.setdefault('gold', 100000)
                 data.setdefault('stone', 10000)
                 data.setdefault('phyForce', 120)
+                data.setdefault('name', 'mt2crack1')
+                data.setdefault('headEntry', 1)
+                data.setdefault('headFrameEntry', 0)
+                data.setdefault('signature', '')
+                data.setdefault('titleEntry', 0)
                 data.setdefault('cards', default_cards)
                 if not data.get('items'):
                     data['items'] = dict(DEFAULT_ITEMS)
@@ -210,6 +261,11 @@ def load_progress() -> Dict[str, Any]:
         'gold': 100000,
         'stone': 10000,
         'phyForce': 120,
+        'name': 'mt2crack1',
+        'headEntry': 1,
+        'headFrameEntry': 0,
+        'signature': '',
+        'titleEntry': 0,
         'cards': default_cards,
         'items': dict(DEFAULT_ITEMS),
     }
@@ -272,12 +328,12 @@ def build_card_bag_payload() -> bytes:
     slots = []
     now = int(time.time())
     for cid, spec in STARTER_HEROES.items():
+        cstate = PROGRESS_STATE.get('cards', {}).get(str(cid), {'level': 1, 'curExp': 0})
         cdict = _build_card_dict(cid, spec, now)
-        lv = cdict['cardInfo']['level']
         cards.append(cdict)
         slots.append({
             'cardEntry': spec['entry'],
-            'parts': [{'level': lv, 'exp': 0} for _ in range(6)],
+            'parts': _get_card_equip_slots(cstate),
         })
     return fastbuf_auto.encode_class('S2C_GetCardBag', {
         'cardList': cards,
@@ -568,13 +624,10 @@ def build_s2c_pick_duplicate_reward(payload: bytes) -> bytes:
     bonus_stone = 200
     PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + bonus_gold
     PROGRESS_STATE['stone'] = int(PROGRESS_STATE.get('stone', 10000)) + bonus_stone
-    reward_items = [
-        {'entry': 0, 'num': 2, 'diff': 0},
-        {'entry': 1, 'num': 2, 'diff': 0},
-        {'entry': 2, 'num': 2, 'diff': 0},
-    ]
-    for it in reward_items:
-        add_item(it['entry'], it['num'], save=False)
+    reward_items = []
+    for eid in (0, 1, 2):
+        new_num = add_item(eid, 2, save=False)
+        reward_items.append({'entry': eid, 'num': new_num, 'diff': 2})
     save_progress(PROGRESS_STATE)
     out = fastbuf_auto.encode_class('S2C_PickDuplicateReward', {
         'result': 0,
@@ -613,8 +666,6 @@ def _load_hero_pool() -> Dict[int, Dict[str, Any]]:
             cols = line.rstrip('\r\n').split('\t')
             if len(cols) > 65 and cols[0].isdigit():
                 eid = int(cols[0])
-                if eid > 30:
-                    continue
                 equips = tuple(int(cols[c]) if cols[c].lstrip('-').isdigit() else 0 for c in range(15, 21))
                 ns = [int(x) for x in cols[63].split('|') if x.lstrip('-').isdigit()] or [3]
                 ds = int(cols[64]) if cols[64].lstrip('-').isdigit() else ns[0]
@@ -692,6 +743,18 @@ def _load_drop_tables():
 
 
 def _load_hero_shards() -> Dict[int, int]:
+    shards: Dict[int, int] = {}
+    ex_path = os.path.join(_TSV_DIR, 'card_ex_config.tsv.bytes')
+    if os.path.exists(ex_path):
+        with open(ex_path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 3 and c[1].isdigit() and c[3].lstrip('-').isdigit():
+                    item_id = int(c[3])
+                    if item_id > 0:
+                        shards.setdefault(int(c[1]), item_id)
+
     card_names: Dict[str, int] = {}
     c_path = os.path.join(_TSV_DIR, 'card_config.tsv.bytes')
     i_path = os.path.join(_TSV_DIR, 'item_config.tsv.bytes')
@@ -702,7 +765,6 @@ def _load_hero_shards() -> Dict[int, int]:
                 c = line.rstrip('\r\n').split('\t')
                 if len(c) > 2 and c[0].isdigit():
                     card_names[c[2].strip()] = int(c[0])
-    shards: Dict[int, int] = {}
     if os.path.exists(i_path):
         with open(i_path, 'r', encoding='utf-8', errors='replace') as f:
             f.readline()
@@ -711,7 +773,7 @@ def _load_hero_shards() -> Dict[int, int]:
                 if len(c) > 10 and c[0].isdigit() and c[10] == '3' and c[1].startswith('碎片-'):
                     hname = c[1][3:].strip()
                     if hname in card_names:
-                        shards[card_names[hname]] = int(c[0])
+                        shards.setdefault(card_names[hname], int(c[0]))
     return shards
 
 
@@ -753,12 +815,12 @@ def build_card_bag_payload_v2() -> bytes:
     for cid_str in cards_state:
         cid = int(cid_str)
         spec = _get_card_spec(cid)
+        cstate = PROGRESS_STATE.get('cards', {}).get(str(cid), {'level': 1, 'curExp': 0})
         cdict = _build_card_dict(cid, spec, now)
-        lv = cdict['cardInfo']['level']
         cards.append(cdict)
         slots.append({
             'cardEntry': spec['entry'],
-            'parts': [{'level': lv, 'exp': 0} for _ in range(6)],
+            'parts': _get_card_equip_slots(cstate),
         })
     return fastbuf_auto.encode_class('S2C_GetCardBag', {
         'cardList': cards,
@@ -883,6 +945,34 @@ def _load_item_meta() -> Dict[int, Dict[str, int]]:
 ITEM_META: Dict[int, Dict[str, int]] = _load_item_meta()
 
 
+def _load_item_choose_config() -> Dict[int, List[Tuple[int, int, int]]]:
+    """加载 item_choose_config.tsv.bytes，返回 {choose_id: [(reward_type, entry, num), ...]}。"""
+    path = os.path.join(_TSV_DIR, 'item_choose_config.tsv.bytes')
+    choices_map: Dict[int, List[Tuple[int, int, int]]] = {}
+    if not os.path.exists(path):
+        return choices_map
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if len(cols) < 2 or not cols[0].lstrip('-').isdigit():
+                continue
+            cid = int(cols[0])
+            entries: List[Tuple[int, int, int]] = []
+            for seg in cols[1].split('#'):
+                parts = seg.split('|')
+                if len(parts) == 3:
+                    try:
+                        entries.append((int(parts[0]), int(parts[1]), int(parts[2])))
+                    except ValueError:
+                        continue
+            choices_map[cid] = entries
+    return choices_map
+
+
+ITEM_CHOOSE_CONFIG: Dict[int, List[Tuple[int, int, int]]] = _load_item_choose_config()
+
+
 def add_item(entry: int, num: int = 1, save: bool = True) -> int:
     if entry < 0 or num <= 0:
         return 0
@@ -967,24 +1057,62 @@ def build_s2c_use_item(payload: bytes) -> bytes:
     use_num = max(1, r.i32())
     _card_id = r.i64()
     _part = r.i32()
-    _index = r.i32()
+    select_index = r.i32()
     cur = int(PROGRESS_STATE.get('items', {}).get(str(item_entry), 0))
     actual = min(cur, use_num) if cur > 0 else 0
     rem = consume_item(item_entry, actual, save=False)
     meta = ITEM_META.get(item_entry, {})
     itype = meta.get('type', 0)
     param0 = meta.get('param0', 0)
+    reward_gold = 0
+    reward_stone = 0
+    reward_phyforce = 0
+    reward_exp = 0
+    reward_items: List[Dict[str, int]] = []
     if actual > 0:
         if itype == 5:  # 小金龙等金币道具
-            PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + max(1000, param0) * actual
+            gain_gold = max(1000, param0) * actual
+            PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + gain_gold
+            reward_gold += gain_gold
         elif itype == 21:  # 体力卡
-            PROGRESS_STATE['phyForce'] = int(PROGRESS_STATE.get('phyForce', 120)) + max(20, param0) * actual
+            gain_phy = max(20, param0) * actual
+            PROGRESS_STATE['phyForce'] = int(PROGRESS_STATE.get('phyForce', 120)) + gain_phy
+            reward_phyforce += gain_phy
+        elif itype == 33:  # ItemCategory_SelfSelectGift 自选礼包
+            choices = ITEM_CHOOSE_CONFIG.get(param0, [])
+            if 0 <= select_index < len(choices):
+                ctype, cid, cnum = choices[select_index]
+                total_gain = max(1, cnum) * actual
+                if ctype == 4:  # IconResItemType.Item
+                    new_num = add_item(cid, total_gain, save=False)
+                    reward_items.append({'entry': cid, 'num': new_num, 'diff': total_gain})
+                elif ctype == 2:  # IconResItemType.Gold
+                    PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + total_gain
+                    reward_gold += total_gain
+                elif ctype == 3:  # IconResItemType.Stone
+                    PROGRESS_STATE['stone'] = int(PROGRESS_STATE.get('stone', 10000)) + total_gain
+                    reward_stone += total_gain
+                elif ctype == 1:  # IconResItemType.Phyforce
+                    PROGRESS_STATE['phyForce'] = int(PROGRESS_STATE.get('phyForce', 120)) + total_gain
+                    reward_phyforce += total_gain
+                elif ctype == 5:  # IconResItemType.Exp
+                    PROGRESS_STATE['exp'] = int(PROGRESS_STATE.get('exp', 0)) + total_gain
+                    reward_exp += total_gain
     save_progress(PROGRESS_STATE)
+    has_reward = bool(reward_items or reward_gold or reward_stone or reward_phyforce or reward_exp)
     out = fastbuf_auto.encode_class('S2C_UseItem', {
         'result': 0,
         'useItem': {'entry': item_entry, 'num': rem, 'diff': -actual},
         'gold': int(PROGRESS_STATE.get('gold', 100000)),
         'changeCard': [],
+        'reward': {
+            'gold': reward_gold,
+            'exp': reward_exp,
+            'stone': reward_stone,
+            'phyforce': reward_phyforce,
+            'need_add_drop_item': has_reward,
+            'items': reward_items,
+        },
         'phy': int(PROGRESS_STATE.get('phyForce', 120)),
         'consumeItem': {'entry': -1, 'num': 0, 'diff': 0},
     })
@@ -1050,7 +1178,14 @@ def build_s2c_item_machining(payload: bytes) -> bytes:
         now = int(time.time())
         if entry not in owned_entries:
             new_cid = max([int(k) for k in cards_state.keys()] + [1004]) + 1
-            cards_state[str(new_cid)] = {'entry': entry, 'level': 1, 'curExp': 0, 'skills': [1, 1, 1, 1]}
+            star_lv = int(rule.get('star', 1))
+            cards_state[str(new_cid)] = {
+                'entry': entry,
+                'level': 1,
+                'curExp': 0,
+                'starLv': star_lv,
+                'skills': [1, 1, 1, 1],
+            }
             cdict = _build_card_dict(new_cid, HERO_POOL.get(entry, STARTER_HEROES[1001]), now)
             new_cards_out.append({'newCard': [cdict], 'newItem': []})
         else:
@@ -1126,7 +1261,15 @@ def build_s2c_req_card_evolve(payload: bytes) -> bytes:
 
 
 def _load_pay_products() -> Dict[str, Dict[str, Any]]:
-    products: Dict[str, Dict[str, Any]] = {}
+    products: Dict[str, Dict[str, Any]] = {
+        # 内置官方兜底表，确保无外部目录时也能按档位正确发钻与统计金额
+        'locojoy.immt.d.chs.1': {'price': 6, 'points': 60, 'bonus': 0, 'items': []},
+        'locojoy.immt.d.chs.2': {'price': 30, 'points': 300, 'bonus': 15, 'items': []},
+        'locojoy.immt.d.chs.3': {'price': 98, 'points': 980, 'bonus': 80, 'items': []},
+        'locojoy.immt.d.chs.4': {'price': 198, 'points': 1980, 'bonus': 240, 'items': []},
+        'locojoy.immt.d.chs.5': {'price': 328, 'points': 3280, 'bonus': 600, 'items': []},
+        'locojoy.immt.d.chs.6': {'price': 648, 'points': 6480, 'bonus': 1620, 'items': []},
+    }
     p1 = os.path.join(_TSV_DIR, 'pay_order_config.tsv.bytes')
     if os.path.exists(p1):
         with open(p1, 'r', encoding='utf-8', errors='replace') as f:
@@ -1135,9 +1278,10 @@ def _load_pay_products() -> Dict[str, Dict[str, Any]]:
                 c = line.rstrip('\r\n').split('\t')
                 if len(c) > 6 and c[2].strip():
                     pid = c[2].strip()
+                    price = int(c[3]) if c[3].lstrip('-').isdigit() else 0
                     pts = int(c[4]) if c[4].lstrip('-').isdigit() else 0
                     bonus = int(c[5]) if c[5].lstrip('-').isdigit() else 0
-                    products[pid] = {'points': max(0, pts), 'bonus': max(0, bonus), 'items': []}
+                    products[pid] = {'price': max(0, price), 'points': max(0, pts), 'bonus': max(0, bonus), 'items': []}
     p2 = os.path.join(_TSV_DIR, 'pay_order_add_config.tsv.bytes')
     if os.path.exists(p2):
         with open(p2, 'r', encoding='utf-8', errors='replace') as f:
@@ -1146,9 +1290,10 @@ def _load_pay_products() -> Dict[str, Dict[str, Any]]:
                 c = line.rstrip('\r\n').split('\t')
                 if len(c) > 8 and c[2].strip():
                     pid = c[2].strip()
+                    price = int(c[3]) if c[3].lstrip('-').isdigit() else 0
                     iid = int(c[7]) if c[7].lstrip('-').isdigit() else -1
                     icnt = int(c[8]) if c[8].lstrip('-').isdigit() else 0
-                    entry = products.setdefault(pid, {'points': 60, 'bonus': 0, 'items': []})
+                    entry = products.setdefault(pid, {'price': max(0, price), 'points': max(60, price * 10), 'bonus': 0, 'items': []})
                     if iid >= 0 and icnt > 0:
                         entry['items'].append((iid, icnt))
     p3 = os.path.join(_TSV_DIR, 'offline_pay_order_config.tsv.bytes')
@@ -1159,13 +1304,21 @@ def _load_pay_products() -> Dict[str, Dict[str, Any]]:
                 c = line.rstrip('\r\n').split('\t')
                 if len(c) > 3 and c[1].strip():
                     pid = c[1].strip()
+                    price = int(c[2]) if c[2].lstrip('-').isdigit() else 0
                     pts = int(c[3]) if c[3].lstrip('-').isdigit() else 0
-                    products.setdefault(pid, {'points': max(0, pts), 'bonus': 0, 'items': []})
+                    products.setdefault(pid, {'price': max(0, price), 'points': max(0, pts), 'bonus': 0, 'items': []})
     return products
 
 
 PAY_PRODUCTS: Dict[str, Dict[str, Any]] = _load_pay_products()
 ORDERS_STATE: Dict[str, Dict[str, Any]] = {}
+_PAY_SETTLED_CALLBACK = None
+
+
+def set_pay_settled_callback(callback) -> None:
+    """注册订单结算后的联动回调（如福利系统解锁与道具发放）。"""
+    global _PAY_SETTLED_CALLBACK
+    _PAY_SETTLED_CALLBACK = callback
 
 
 def build_s2c_req_pay_order_id(payload: bytes) -> bytes:
@@ -1190,6 +1343,81 @@ def build_s2c_req_pay_order_id(payload: bytes) -> bytes:
     return codec.Frame(opcode=576, payload=out).pack()
 
 
+def _build_vip_level_dict(vip_exp: int, vip_lv: int, change_stone: int = 0) -> Dict[str, Any]:
+    """构造 VipLevel FastBuf 字典。"""
+    return {
+        'change_stone': change_stone,
+        'vip_value': vip_exp,
+        'level': vip_lv,
+        'dup_smash_times': 50,
+        'phyforce_buy_times': 0,
+        'max_phy_buy_times': 20,
+        'buy_phy_cost': 50,
+        'void_tower': 5,
+        'dungeons_1_times': 5,
+        'dungeons_2_times': 5,
+        'add_skill_point_max': 10,
+        'shake_gold_count': 20,
+        'buyAttackCount': 10,
+        'attackCount': 10,
+        'auto_equip_lv_up_count': 10,
+        'surplus_reset_count': 5,
+        'cur_refresh_count': 10,
+        'buyLoLAttackCount': 10,
+        'attackLoLCount': 10,
+    }
+
+
+def _settle_order(order_id: str, goods_id: str, buy_count: int = 1, add_points: int = 0) -> int:
+    """按商品配置结算符石/VIP经验/累计充值金额/附加道具并持久化，返回本次发放符石数。"""
+    settled = PROGRESS_STATE.setdefault('settledOrders', [])
+    if order_id in settled:
+        return 0
+    cp = PROGRESS_STATE.setdefault('chargedProducts', [])
+    prod = PAY_PRODUCTS.get(goods_id)
+    if prod:
+        base_pts = int(prod.get('points', 60))
+        bonus_pts = int(prod.get('bonus', 0))
+        price_yuan = int(prod.get('price', max(1, base_pts // 10))) * buy_count
+        # 福利直购商品不走充值档位首充双倍，按配置精确发钻
+        if prod.get('no_first_double'):
+            total_stone = (base_pts + bonus_pts) * buy_count
+        elif goods_id and goods_id not in cp:
+            total_stone = base_pts * 2 * buy_count
+        else:
+            total_stone = (base_pts + bonus_pts) * buy_count
+        for iid, icnt in prod.get('items', []):
+            add_item(iid, icnt * buy_count, save=False)
+    else:
+        total_stone = max(60, add_points)
+        price_yuan = max(1, total_stone // 10)
+
+    vip_add = price_yuan * 10
+    PROGRESS_STATE['stone'] = int(PROGRESS_STATE.get('stone', 10000)) + total_stone
+    PROGRESS_STATE['vipExp'] = int(PROGRESS_STATE.get('vipExp', 0)) + vip_add
+    PROGRESS_STATE['totalRechargeYuan'] = int(PROGRESS_STATE.get('totalRechargeYuan', 0)) + price_yuan
+    PROGRESS_STATE['totalRechargeCount'] = int(PROGRESS_STATE.get('totalRechargeCount', 0)) + 1
+    hist = PROGRESS_STATE.setdefault('rechargeHistory', [])
+    hist.append({
+        'time': int(time.time()),
+        'goodsId': goods_id,
+        'yuan': price_yuan,
+        'stone': total_stone,
+        'vipExp': vip_add,
+    })
+    if len(hist) > 50:
+        del hist[:-50]
+    if goods_id and goods_id not in cp:
+        cp.append(goods_id)
+    settled.append(order_id)
+    if len(settled) > 200:
+        del settled[:-100]
+    if _PAY_SETTLED_CALLBACK is not None and goods_id:
+        _PAY_SETTLED_CALLBACK(goods_id, buy_count)
+    save_progress(PROGRESS_STATE)
+    return total_stone
+
+
 def build_s2c_req_query_order_id(payload: bytes) -> bytes:
     r = codec.FastBufReader(payload)
     r.i64(); r.i32(); r.i32()
@@ -1197,34 +1425,13 @@ def build_s2c_req_query_order_id(payload: bytes) -> bytes:
     order_id = r.string()
     add_points = r.i32()
 
-    settled = PROGRESS_STATE.setdefault('settledOrders', [])
-    total_stone = 0
-    if order_id not in settled:
-        oinfo = ORDERS_STATE.get(order_id)
-        if not oinfo and order_id.startswith('ORD|'):
-            parts = order_id.split('|')
-            oinfo = {'goodsId': parts[1] if len(parts) > 1 else '', 'buyCount': int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1}
-        goods_id = oinfo['goodsId'] if oinfo else order_id
-        buy_count = oinfo['buyCount'] if oinfo else 1
-
-        prod = PAY_PRODUCTS.get(goods_id)
-        if prod:
-            total_stone = (prod['points'] + prod['bonus']) * buy_count
-            for iid, icnt in prod.get('items', []):
-                add_item(iid, icnt * buy_count, save=False)
-        else:
-            total_stone = max(60, add_points)
-
-        PROGRESS_STATE['stone'] = int(PROGRESS_STATE.get('stone', 10000)) + total_stone
-        PROGRESS_STATE['vipExp'] = int(PROGRESS_STATE.get('vipExp', 0)) + total_stone
-        if goods_id:
-            cp = PROGRESS_STATE.setdefault('chargedProducts', [])
-            if goods_id not in cp:
-                cp.append(goods_id)
-        settled.append(order_id)
-        if len(settled) > 200:
-            del settled[:-100]
-        save_progress(PROGRESS_STATE)
+    oinfo = ORDERS_STATE.get(order_id)
+    if not oinfo and order_id.startswith('ORD|'):
+        parts = order_id.split('|')
+        oinfo = {'goodsId': parts[1] if len(parts) > 1 else '', 'buyCount': int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1}
+    goods_id = oinfo['goodsId'] if oinfo else order_id
+    buy_count = oinfo['buyCount'] if oinfo else 1
+    total_stone = _settle_order(order_id, goods_id, buy_count=buy_count, add_points=add_points)
 
     vip_exp = int(PROGRESS_STATE.get('vipExp', 0))
     vip_lv = min(15, 1 + vip_exp // 500)
@@ -1236,29 +1443,484 @@ def build_s2c_req_query_order_id(payload: bytes) -> bytes:
         'stone': int(PROGRESS_STATE.get('stone', 10000)),
         'addPoints': total_stone,
         'vip_data': {'vip_lv': vip_lv, 'vip_1_time': 0, 'vip_2_time': 0},
-        'vip_level': {
-            'change_stone': total_stone,
-            'vip_value': vip_exp,
-            'level': vip_lv,
-            'dup_smash_times': 50,
-            'phyforce_buy_times': 0,
-            'max_phy_buy_times': 20,
-            'buy_phy_cost': 50,
-            'void_tower': 5,
-            'dungeons_1_times': 5,
-            'dungeons_2_times': 5,
-            'add_skill_point_max': 10,
-            'shake_gold_count': 20,
-            'buyAttackCount': 10,
-            'attackCount': 10,
-            'auto_equip_lv_up_count': 10,
-            'surplus_reset_count': 5,
-            'cur_refresh_count': 10,
-            'buyLoLAttackCount': 10,
-            'attackLoLCount': 10,
-        },
+        'vip_level': _build_vip_level_dict(vip_exp, vip_lv, change_stone=total_stone),
         'phyforce_buy_times': 0,
         'fristChargeReward': 1,
         'charge_product_id_list': cp_list,
     })
     return codec.Frame(opcode=578, payload=out).pack()
+
+
+def build_s2c_query_tx_balance(payload: bytes) -> bytes:
+    """处理 C2S_QueryTxBalance(1061)：若携带新 payToken（如 'locojoy.immt.d.chs.3|1796825550000'）则结算发钻并返回 isChange=1。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    _open_key = r.string()
+    pay_token = r.string()
+
+    added = 0
+    is_change = 0
+    resp_token = ''
+    if pay_token and ('|' in pay_token or pay_token in PAY_PRODUCTS):
+        goods_id = pay_token.split('|', 1)[0]
+        was_settled = pay_token in PROGRESS_STATE.get('settledOrders', [])
+        added = _settle_order(pay_token, goods_id, buy_count=1, add_points=0)
+        if not was_settled and (added > 0 or goods_id in PAY_PRODUCTS):
+            is_change = 1
+            resp_token = pay_token
+
+    vip_exp = int(PROGRESS_STATE.get('vipExp', 0))
+    vip_lv = min(15, 1 + vip_exp // 500)
+    out = fastbuf_auto.encode_class('S2C_QueryTxBalance', {
+        'result': 0,
+        'balance': int(PROGRESS_STATE.get('stone', 10000)),
+        'vip_level': _build_vip_level_dict(vip_exp, vip_lv, change_stone=added),
+        'phyForce': int(PROGRESS_STATE.get('phyForce', 120)),
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'isChange': is_change,
+        'payToken': resp_token,
+    })
+    return codec.Frame(opcode=1062, payload=out).pack()
+
+
+# VIP 特权礼包商品表（来自官方 tencent_activity_gf_config entry=4116 / tencent_store_config / tencent_reward_schema_config）
+VIP_GIFT_COMMODITIES: List[Dict[str, Any]] = [
+    {'id': 851, 'stone': 50, 'name': 'vip1特权礼包', 'tips': '0|1228|1#0|2969|1#0|2422|1'},
+    {'id': 852, 'stone': 100, 'name': 'vip2特权礼包', 'tips': '0|1228|2#0|2969|2#0|2422|1'},
+    {'id': 853, 'stone': 300, 'name': 'vip3特权礼包', 'tips': '0|1228|3#0|2977|1#0|2422|1'},
+    {'id': 854, 'stone': 500, 'name': 'vip4特权礼包', 'tips': '0|1228|4#0|2977|2#0|2422|1'},
+    {'id': 855, 'stone': 1000, 'name': 'vip5特权礼包', 'tips': '0|1228|5#0|2985|3#0|2424|1'},
+    {'id': 856, 'stone': 1500, 'name': 'vip6特权礼包', 'tips': '0|1229|1#0|2985|5#0|2424|2'},
+    {'id': 857, 'stone': 2000, 'name': 'vip7特权礼包', 'tips': '0|1229|2#0|2997|2#0|2424|2'},
+    {'id': 858, 'stone': 2500, 'name': 'vip8特权礼包', 'tips': '0|3170|10#0|2997|3#0|3168|2'},
+    {'id': 859, 'stone': 3000, 'name': 'vip9特权礼包', 'tips': '0|3170|15#0|3005|2#0|3168|2'},
+    {'id': 860, 'stone': 3500, 'name': 'vip10特权礼包', 'tips': '0|3170|20#0|3005|3#0|3168|2'},
+    {'id': 861, 'stone': 4888, 'name': 'vip11特权礼包', 'tips': '3|723|10#0|3065|6#0|1325|30'},
+    {'id': 862, 'stone': 5888, 'name': 'vip12特权礼包', 'tips': '3|723|30#0|3073|6#0|1326|1'},
+    {'id': 863, 'stone': 6888, 'name': 'vip13特权礼包', 'tips': '3|723|40#0|3081|6#0|2421|50'},
+    {'id': 864, 'stone': 7888, 'name': 'vip14特权礼包', 'tips': '3|723|40#0|3089|6#0|2771|100'},
+    {'id': 865, 'stone': 8888, 'name': 'vip15特权礼包', 'tips': '3|723|50#0|3097|6#0|2413|300'},
+    {'id': 866, 'stone': 9888, 'name': 'vip16特权礼包', 'tips': '3|723|100#0|3105|6#0|3152|1'},
+    {'id': 893, 'stone': 16888, 'name': 'svip1特权礼包', 'tips': '0|3113|6#3|723|200#0|4353|1'},
+    {'id': 894, 'stone': 28888, 'name': 'svip2特权礼包', 'tips': '0|3121|6#0|4357|20#0|1317|100'},
+    {'id': 895, 'stone': 58888, 'name': 'svip3特权礼包', 'tips': '0|3121|10#0|4357|60#0|4354|1'},
+    {'id': 896, 'stone': 88888, 'name': 'svip4特权礼包', 'tips': '0|3121|20#0|4357|80#0|4162|1'},
+    {'id': 897, 'stone': 128888, 'name': 'svip5特权礼包', 'tips': '0|4175|7#0|4357|80#0|4355|1'},
+    {'id': 898, 'stone': 158888, 'name': 'svip6特权礼包', 'tips': '0|3153|1#0|4357|100#0|4325|1'},
+    {'id': 899, 'stone': 188888, 'name': 'svip7特权礼包', 'tips': '0|1279|300#0|4357|200#0|4356|1'},
+]
+_VIP_GIFT_BY_ID: Dict[int, Dict[str, Any]] = {c['id']: c for c in VIP_GIFT_COMMODITIES}
+
+
+_VIP_EXP_THRESHOLDS = [
+    0, 10, 100, 300, 500, 1000, 2000, 3000, 5000, 7000, 10000,
+    15000, 20000, 40000, 80000, 150000, 250000, 350000, 500000,
+    650000, 800000, 1000000, 1500000,
+]
+
+
+def _get_vip_level(vip_exp: int) -> int:
+    """按官方 vip_config.tsv 经验阈值计算 VIP 等级（0..22）。"""
+    exp = max(0, int(vip_exp))
+    lv = 0
+    for idx, req in enumerate(_VIP_EXP_THRESHOLDS):
+        if exp >= req:
+            lv = idx
+        else:
+            break
+    return lv
+
+
+def _build_vip_commodity(cfg: Dict[str, Any], bought_map: Dict[str, int], vip_lv: int) -> Dict[str, Any]:
+    """构造单条 TencentStoreCommodity 结构；不到 VIP 等级时 flag=1(NOT_FINISH)。"""
+    cid = cfg['id']
+    req_vip = int(cfg.get('req_vip', 1))
+    bought = int(bought_map.get(str(cid), 0))
+    remain = max(0, 1 - bought)
+    if remain <= 0:
+        flag = 3  # E_UNIREWARD_FLAG_HAVE_DRAW
+    elif vip_lv < req_vip:
+        flag = 1  # E_UNIREWARD_FLAG_NOT_FINISH
+    else:
+        flag = 2  # E_UNIREWARD_FLAG_CAN_DRAW
+    return {
+        'commodityId': cid,
+        'flag': flag,
+        'costStone': cfg['stone'],
+        'costGold': -1,
+        'oldStonePrice': -1,
+        'purchaseCountOfDay': -1,
+        'purchaseCount': remain,
+        'serverPurCntOfDay': -1,
+        'serverPurCnt': -1,
+        'name': cfg['name'],
+        'describe': '',
+        'tips_describe': cfg['tips'],
+        'subTimeEnable': False,
+        'start_time': 0,
+        'duration': 0,
+        'cd_time': 0,
+        'offlineexp': 0,
+        'stone_price_config': str(cfg['stone']),
+    }
+
+
+for _idx, _cfg in enumerate(VIP_GIFT_COMMODITIES, start=1):
+    _cfg['req_vip'] = _idx
+
+
+def build_s2c_get_activity_data(act_class_type: int) -> bytes:
+    """构造 S2C_GetActivityData(1088) 应答；actClassType=4 返回 VIP 特权礼包活动。"""
+    datas: List[Dict[str, Any]] = []
+    if act_class_type == 4:
+        bought_map = PROGRESS_STATE.get('vipGiftBought', {})
+        vip_lv = _get_vip_level(int(PROGRESS_STATE.get('vipExp', 0)))
+        commodies = [_build_vip_commodity(c, bought_map, vip_lv) for c in VIP_GIFT_COMMODITIES]
+        datas.append({
+            'activity_type': 4,  # e_tencent_activity_shop_package
+            'activity_entry': 4116,
+            'activity_unid': 2104221467,
+            'start_time': 1600000000,
+            'duration': 2000000000,
+            'cd_time': 0,
+            'activity_name': 'vip礼包',
+            'activity_brief': '',
+            'show_use_pic': False,
+            'background_img': '',
+            'detial_img': '',
+            'activity_describe': [],
+            'sort_priority': 1,
+            'is_new': False,
+            'dayParameter': 0,
+            'parameter': 0,
+            'subActRewards': [],
+            'commodies': commodies,
+            'roulette_cfgs': [],
+            'targetRewards': [],
+            'fundPrice': 0,
+            'fundStatus': 0,
+            'show_lucky': False,
+            'url': '',
+            'chargeidentity': '',
+            'chargeremain': 0,
+        })
+    out = fastbuf_auto.encode_class('S2C_GetActivityData', {
+        'result': 0,
+        'actClassType': act_class_type,
+        'datas': datas,
+    })
+    return codec.Frame(opcode=1088, payload=out).pack()
+
+
+def build_s2c_tx_buy_store_item(payload: bytes) -> bytes:
+    """处理 C2S_TXBuyStoreItem(1077) 购买 VIP 特权礼包。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    item_entry_id = r.i32()
+    count = max(1, r.i32())
+    _cost_type = r.i32()
+
+    cfg = _VIP_GIFT_BY_ID.get(item_entry_id)
+    bought_map = PROGRESS_STATE.setdefault('vipGiftBought', {})
+    rewards: List[Dict[str, Any]] = []
+    vip_lv = _get_vip_level(int(PROGRESS_STATE.get('vipExp', 0)))
+
+    if cfg is None:
+        return codec.Frame(opcode=1078, payload=fastbuf_auto.encode_class('S2C_TXBuyStoreItem', {'result': 1})).pack()
+
+    # 校验 VIP 等级与限购次数
+    if vip_lv < int(cfg.get('req_vip', 1)) or int(bought_map.get(str(item_entry_id), 0)) >= 1:
+        return codec.Frame(opcode=1078, payload=fastbuf_auto.encode_class('S2C_TXBuyStoreItem', {'result': 1})).pack()
+
+    cost_stone = int(cfg['stone']) * count
+    cur_stone = int(PROGRESS_STATE.get('stone', 10000))
+    if cur_stone < cost_stone:
+        return codec.Frame(opcode=1078, payload=fastbuf_auto.encode_class('S2C_TXBuyStoreItem', {'result': 1})).pack()
+
+    PROGRESS_STATE['stone'] = cur_stone - cost_stone
+    bought_map[str(item_entry_id)] = int(bought_map.get(str(item_entry_id), 0)) + count
+
+    # 解析 tips_describe 中的道具并入库（格式: "affixType|id|num#..."）
+    for seg in cfg['tips'].split('#'):
+        parts = seg.split('|')
+        if len(parts) == 3:
+            atype, rid, rcnt = int(parts[0]), int(parts[1]), int(parts[2]) * count
+            if atype == 0:  # AffixType_Card / 通用物品或礼包按道具入库
+                add_item(rid, rcnt, save=False)
+                rewards.append({'type': atype, 'entry': rid, 'count': rcnt})
+            elif atype == 3:  # AffixType_Gold
+                PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + rcnt
+                rewards.append({'type': atype, 'entry': rid, 'count': rcnt})
+
+    save_progress(PROGRESS_STATE)
+    out = fastbuf_auto.encode_class('S2C_TXBuyStoreItem', {
+        'result': 0,
+        'commodityInfo': _build_vip_commodity(cfg, bought_map, vip_lv),
+        'rewards': rewards,
+        'final_rewards': {'gold': int(PROGRESS_STATE.get('gold', 100000)), 'stone': int(PROGRESS_STATE.get('stone', 10000))},
+    })
+    return codec.Frame(opcode=1078, payload=out).pack()
+
+
+def _load_break_equip_rules() -> Dict[int, Dict[str, Any]]:
+    """加载 break_equip_config.tsv.bytes：equip_entry -> 突破后装备、金币与材料消耗。"""
+    rules: Dict[int, Dict[str, Any]] = {}
+    path = os.path.join(_TSV_DIR, 'break_equip_config.tsv.bytes')
+    if os.path.exists(path):
+        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) >= 10 and c[1].lstrip('-').isdigit() and c[2].lstrip('-').isdigit():
+                    eq_entry = int(c[1])
+                    next_entry = int(c[2])
+                    cost_gold = int(c[3]) if c[3].lstrip('-').isdigit() else 0
+                    req_items: List[Tuple[int, int]] = []
+                    for idx in (4, 6, 8):
+                        iid = int(c[idx]) if c[idx].lstrip('-').isdigit() else -1
+                        inum = int(c[idx + 1]) if c[idx + 1].lstrip('-').isdigit() else 0
+                        if iid >= 0 and inum > 0:
+                            req_items.append((iid, inum))
+                    rules[eq_entry] = {
+                        'break_equip_entry': next_entry,
+                        'cost_gold': max(0, cost_gold),
+                        'items': req_items,
+                    }
+    return rules
+
+
+def _load_equip_slot_up_rules() -> Dict[Tuple[int, int], Dict[str, int]]:
+    """加载 card_equip_slot_config.tsv.bytes：(part, level) -> 升级所需经验、材料与金币。"""
+    rules: Dict[Tuple[int, int], Dict[str, int]] = {}
+    path = os.path.join(_TSV_DIR, 'card_equip_slot_config.tsv.bytes')
+    if os.path.exists(path):
+        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) >= 18 and c[1].isdigit() and c[2].isdigit():
+                    part = int(c[1])
+                    lv = int(c[2])
+                    rules[(part, lv)] = {
+                        'refine_exp': int(c[3]) if c[3].isdigit() else 50,
+                        'need_item_entry': int(c[15]) if c[15].lstrip('-').isdigit() else -1,
+                        'need_item_num': int(c[16]) if c[16].lstrip('-').isdigit() else 0,
+                        'need_gold': int(c[17]) if c[17].lstrip('-').isdigit() else 0,
+                    }
+    return rules
+
+
+BREAK_EQUIP_RULES: Dict[int, Dict[str, Any]] = _load_break_equip_rules()
+EQUIP_SLOT_UP_RULES: Dict[Tuple[int, int], Dict[str, int]] = _load_equip_slot_up_rules()
+
+
+def _deduct_gold(cost: int) -> Tuple[bool, int]:
+    """扣减金币，不足时保持原余额不变并返回 (False, cur_gold)。"""
+    cur_gold = int(PROGRESS_STATE.get('gold', 100000))
+    if cost <= 0:
+        PROGRESS_STATE['gold'] = cur_gold
+        return True, cur_gold
+    if cur_gold < cost:
+        return False, cur_gold
+    new_gold = cur_gold - cost
+    PROGRESS_STATE['gold'] = new_gold
+    return True, new_gold
+
+
+def _apply_equip_break(card_id: int, part: int) -> Tuple[int, List[Dict[str, int]], Dict[str, Any]]:
+    """执行单件装备突破，扣减金币与材料并持久化，返回 (result, changed_items, card_dict)。"""
+    cards_state = PROGRESS_STATE.setdefault('cards', {})
+    cstate = cards_state.setdefault(str(card_id), {'level': 1, 'curExp': 0})
+    spec = _get_card_spec(card_id)
+    equips = _ensure_card_equips(cstate, spec)
+    changed_items: List[Dict[str, int]] = []
+    result = 0
+
+    if 0 <= part < len(equips):
+        eq = equips[part]
+        rule = BREAK_EQUIP_RULES.get(int(eq['entry']))
+        if rule is not None:
+            ok, _ = _deduct_gold(int(rule['cost_gold']))
+            if not ok:
+                result = 1
+            else:
+                for iid, need_num in rule['items']:
+                    cur_num = int(PROGRESS_STATE.get('items', {}).get(str(iid), 0))
+                    actual = min(cur_num, need_num) if cur_num > 0 else 0
+                    rem = consume_item(iid, actual, save=False)
+                    if actual > 0:
+                        changed_items.append({'entry': iid, 'num': rem, 'diff': -actual})
+                eq['entry'] = int(rule['break_equip_entry'])
+                eq['quality'] = min(10, int(eq.get('quality', 1)) + 1)
+                save_progress(PROGRESS_STATE)
+
+    cdict = _build_card_dict(card_id, spec, int(time.time()))
+    return result, changed_items, cdict
+
+
+def build_s2c_equip_break(payload: bytes) -> bytes:
+    """处理 C2S_EquipBreak(885)：扣减金币与材料、更新装备品质/ID 并回传最新金币余额。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    card_id = r.i64()
+    part = r.i32()
+    step = r.i32()
+
+    result, changed_items, cdict = _apply_equip_break(card_id, part)
+    out = fastbuf_auto.encode_class('S2C_EquipBreak', {
+        'result': result,
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'CardInfo': cdict,
+        'items': changed_items,
+        'step': step,
+    })
+    return codec.Frame(opcode=886, payload=out).pack()
+
+
+def build_s2c_equip_break_quick(payload: bytes) -> bytes:
+    """处理 C2S_EquipBreakQuick(1653)：一键装备突破并回传最新金币余额。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    card_id = r.i64()
+    part = r.i32()
+
+    result, changed_items, cdict = _apply_equip_break(card_id, part)
+    out = fastbuf_auto.encode_class('S2C_EquipBreakQuick', {
+        'result': result,
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'CardInfo': cdict,
+        'items': changed_items,
+    })
+    return codec.Frame(opcode=1654, payload=out).pack()
+
+
+def _equip_lv_up_cost(cur_lv: int) -> int:
+    return max(100, (int(cur_lv) + 1) * 100)
+
+
+def _upgrade_equip_part(eq: Dict[str, int], max_lv: int, auto_full: bool) -> bool:
+    """尝试对单件装备升级（单次或升至上限），返回是否因金币不足中断。"""
+    cur_lv = int(eq.get('lv', 1))
+    if cur_lv >= max_lv:
+        return False
+    steps = (max_lv - cur_lv) if auto_full else 1
+    for _ in range(steps):
+        cost = _equip_lv_up_cost(cur_lv)
+        ok, _ = _deduct_gold(cost)
+        if not ok:
+            return True
+        cur_lv += 1
+        eq['lv'] = cur_lv
+    return False
+
+
+def build_s2c_equip_lv_up(payload: bytes) -> bytes:
+    """处理 C2S_EquipLvUp(887)：单件装备升级/自动升级，扣金币并回传最新金币余额。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    card_id = r.i64()
+    part = r.i32()
+    b_auto = r.bool()
+
+    cards_state = PROGRESS_STATE.setdefault('cards', {})
+    cstate = cards_state.setdefault(str(card_id), {'level': 1, 'curExp': 0})
+    spec = _get_card_spec(card_id)
+    equips = _ensure_card_equips(cstate, spec)
+    max_lv = max(1, int(cstate.get('level', 1)))
+
+    gold_not_enough = False
+    if 0 <= part < len(equips):
+        gold_not_enough = _upgrade_equip_part(equips[part], max_lv, b_auto)
+        save_progress(PROGRESS_STATE)
+
+    cdict = _build_card_dict(card_id, spec, int(time.time()))
+    out = fastbuf_auto.encode_class('S2C_EquipLvUp', {
+        'result': 0,
+        'bAuto': b_auto,
+        'bGoldNotEnough': gold_not_enough,
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'CardInfo': cdict,
+        'auto_equip_lv_up_count': int(PROGRESS_STATE.get('auto_equip_lv_up_count', 10)),
+    })
+    return codec.Frame(opcode=888, payload=out).pack()
+
+
+def build_s2c_one_key_equip_lv_up(payload: bytes) -> bytes:
+    """处理 C2S_OneKeyEquipLvUp(1059)：一键升级卡牌全部 6 件装备，扣金币并回传最新余额。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    card_id = r.i64()
+
+    cards_state = PROGRESS_STATE.setdefault('cards', {})
+    cstate = cards_state.setdefault(str(card_id), {'level': 1, 'curExp': 0})
+    spec = _get_card_spec(card_id)
+    equips = _ensure_card_equips(cstate, spec)
+    max_lv = max(1, int(cstate.get('level', 1)))
+
+    for eq in equips:
+        if _upgrade_equip_part(eq, max_lv, auto_full=True):
+            break
+    save_progress(PROGRESS_STATE)
+
+    cdict = _build_card_dict(card_id, spec, int(time.time()))
+    out = fastbuf_auto.encode_class('S2C_OneKeyEquipLvUp', {
+        'result': 0,
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'CardInfo': cdict,
+    })
+    return codec.Frame(opcode=1060, payload=out).pack()
+
+
+def _find_card_id_by_entry(card_entry: int) -> int:
+    for cid_str, cstate in PROGRESS_STATE.get('cards', {}).items():
+        cid = int(cid_str)
+        if int(_get_card_spec(cid)['entry']) == int(card_entry):
+            return cid
+    return 1001
+
+
+def build_s2c_equip_slot_up(payload: bytes) -> bytes:
+    """处理 C2S_EquipSlotUp(4612)：装备槽位强化，扣金币/材料并回传最新金币余额。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    card_entry = r.i32()
+    part = r.i16()
+    req_exp = r.i32()
+    target_level = r.i16()
+
+    cid = _find_card_id_by_entry(card_entry)
+    cards_state = PROGRESS_STATE.setdefault('cards', {})
+    cstate = cards_state.setdefault(str(cid), {'level': 1, 'curExp': 0})
+    slots = _ensure_card_equip_slots(cstate)
+    changed_item = {'entry': -1, 'num': 0, 'diff': 0}
+    result = 0
+
+    if 0 <= part < len(slots):
+        slot = slots[part]
+        cur_lv = int(slot.get('level', 1))
+        rule = EQUIP_SLOT_UP_RULES.get((part, cur_lv))
+        need_gold = rule['need_gold'] if rule else 40000
+        ok, _ = _deduct_gold(need_gold)
+        if not ok:
+            result = 1
+        else:
+            if rule and rule['need_item_entry'] >= 0 and rule['need_item_num'] > 0:
+                iid = rule['need_item_entry']
+                need_num = rule['need_item_num']
+                cur_num = int(PROGRESS_STATE.get('items', {}).get(str(iid), 0))
+                actual = min(cur_num, need_num) if cur_num > 0 else 0
+                rem = consume_item(iid, actual, save=False)
+                changed_item = {'entry': iid, 'num': rem, 'diff': -actual}
+            slot['level'] = max(cur_lv + 1, int(target_level)) if target_level > cur_lv else cur_lv + 1
+            slot['exp'] = max(0, req_exp)
+            save_progress(PROGRESS_STATE)
+
+    out = fastbuf_auto.encode_class('S2C_EquipSlotUp', {
+        'result': result,
+        'crite_param': 1,
+        'info': {'cardEntry': card_entry, 'parts': slots},
+        'gold': int(PROGRESS_STATE.get('gold', 100000)),
+        'item': changed_item,
+        'targetLevel': target_level,
+    })
+    return codec.Frame(opcode=4613, payload=out).pack()

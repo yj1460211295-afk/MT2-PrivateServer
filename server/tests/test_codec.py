@@ -328,6 +328,110 @@ class FrameTest(unittest.TestCase):
         self.assertEqual([f.opcode for f in frames], [1, 2])
         self.assertEqual(frames[1].payload, b'bbbb')
 
+    def test_lottery_duplicate_hero_converts_to_shard(self):
+        import copy
+        import tempfile
+        from unittest import mock
+
+        pool_2616 = battle_data.DROP_POOLS.get(2616)
+        if pool_2616:
+            for eid in pool_2616[1]:
+                self.assertIn(eid, battle_data.HERO_POOL)
+                self.assertEqual(battle_data.HERO_POOL[eid]['entry'], eid)
+                self.assertIn(eid, battle_data.HERO_SHARDS)
+            self.assertEqual(battle_data.HERO_SHARDS.get(81), 738)
+            self.assertEqual(battle_data.HERO_SHARDS.get(161), 756)
+            self.assertEqual(battle_data.HERO_SHARDS.get(164), 759)
+            self.assertEqual(battle_data.HERO_SHARDS.get(271), 1852)
+
+        with tempfile.TemporaryDirectory() as td:
+            orig_save_path = battle_data._SAVE_PATH
+            orig_state = copy.deepcopy(battle_data.PROGRESS_STATE)
+            try:
+                battle_data._SAVE_PATH = os.path.join(td, 'save_10001.json')
+                battle_data.PROGRESS_STATE = copy.deepcopy(orig_state)
+                battle_data.PROGRESS_STATE['cards'] = {
+                    '1001': {'level': 1, 'curExp': 0, 'skills': [1, 1, 1, 1]},
+                    '1005': {'entry': 93, 'level': 1, 'curExp': 0, 'skills': [1, 1, 1, 1]},
+                }
+
+                captured = []
+                orig_enc = battle_data.fastbuf_auto.encode_class
+
+                def _cap(cls, data):
+                    if cls == 'S2C_DrawLotteryCard':
+                        captured.append(data)
+                    return orig_enc(cls, data)
+
+                req277 = codec.FastBufWriter().i64(10001).i32(123456).i32(1).i32(0).i32(0).bool(False).bool(False).bool(False).i32(1).getvalue()
+                with mock.patch.dict(battle_data.DROP_SCHEMES, {1862: [99999]}), \
+                     mock.patch.dict(battle_data.DROP_GROUPS, {99999: (1, [99999])}), \
+                     mock.patch.dict(battle_data.DROP_POOLS, {99999: (1, [93], 1)}), \
+                     mock.patch.object(battle_data.fastbuf_auto, 'encode_class', side_effect=_cap):
+                    resp278 = battle_data.build_s2c_draw_lottery_card(req277)
+
+                self.assertEqual(codec.parse_frame(resp278).opcode, 278)
+                self.assertEqual(len(captured), 1)
+                reward = captured[0]['rewardList'][0]
+                self.assertEqual(reward['card']['newCard'], [])
+                expected_shard = battle_data.HERO_SHARDS.get(93, 704)
+                self.assertEqual(reward['card']['newItem'], [{'entry': expected_shard, 'num': 7, 'diff': 0}])
+            finally:
+                battle_data._SAVE_PATH = orig_save_path
+                battle_data.PROGRESS_STATE = orig_state
+
+    def test_item_machining_new_hero_and_duplicate(self):
+        import copy
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_save_path = battle_data._SAVE_PATH
+            orig_state = battle_data.PROGRESS_STATE
+            try:
+                battle_data._SAVE_PATH = os.path.join(tmpdir, 'save_test.json')
+                battle_data.PROGRESS_STATE = copy.deepcopy(orig_state)
+                battle_data.PROGRESS_STATE['cards'] = {'1001': {'level': 1, 'curExp': 0}}
+                battle_data.PROGRESS_STATE['items']['2579'] = 15
+
+                captured = []
+                orig_encode = battle_data.fastbuf_auto.encode_class
+
+                def _cap(cls_name, data):
+                    captured.append((cls_name, copy.deepcopy(data)))
+                    return orig_encode(cls_name, data)
+
+                req897 = codec.FastBufWriter().i64(10001).i32(123456).i32(1).i32(0).i32(354).i32(1).getvalue()
+                with mock.patch.object(battle_data.fastbuf_auto, 'encode_class', side_effect=_cap):
+                    resp898 = battle_data.build_s2c_item_machining(req897)
+
+                f898 = codec.parse_frame(resp898)
+                self.assertEqual(f898.opcode, 898)
+                self.assertEqual(len(captured), 1)
+                cls_name, s2c = captured[0]
+                self.assertEqual(cls_name, 'S2C_ItemMachining')
+                self.assertEqual(s2c['result'], 0)
+                self.assertEqual(len(s2c['newCard']), 1)
+                self.assertEqual(len(s2c['newCard'][0]['newCard']), 1)
+                card_info = s2c['newCard'][0]['newCard'][0]['cardInfo']
+                self.assertEqual(card_info['entry'], 354)
+                expected_star = battle_data.CARD_COMBINE_RULES[354]['star']
+                self.assertEqual(card_info['starLv'], expected_star)
+                self.assertEqual(s2c['changeItems'], [{'entry': 2579, 'num': 5, 'diff': -10}])
+
+                # 再次合成同一英雄时应走重复合成兜底，返回碎片且不再新增卡牌
+                captured.clear()
+                battle_data.PROGRESS_STATE['items']['2579'] = 10
+                with mock.patch.object(battle_data.fastbuf_auto, 'encode_class', side_effect=_cap):
+                    resp898_dup = battle_data.build_s2c_item_machining(req897)
+                self.assertEqual(codec.parse_frame(resp898_dup).opcode, 898)
+                s2c_dup = captured[0][1]
+                self.assertEqual(s2c_dup['newCard'][0]['newCard'], [])
+                self.assertEqual(s2c_dup['newCard'][0]['newItem'], [{'entry': 2579, 'num': 7, 'diff': 0}])
+            finally:
+                battle_data._SAVE_PATH = orig_save_path
+                battle_data.PROGRESS_STATE = orig_state
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
