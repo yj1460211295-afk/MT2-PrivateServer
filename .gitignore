@@ -1,0 +1,25 @@
+# 大文件与产物
+*.apk
+*.zip
+*.so
+*.dat
+*.bundle
+build/
+dist/*.apk
+out/
+*.log
+server/ws_frames.log
+*.idsig
+
+# 逆向产物（体积大，可重新生成）
+client-src/
+java-src/
+il2cpp/
+tools/bt/
+tools/*.jar
+*.keystore
+
+# Python
+__pycache__/
+*.pyc
+.venv/

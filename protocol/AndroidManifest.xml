@@ -1,0 +1,166 @@
+<manifest versionCode="45" versionName="2.10.1" compileSdkVersion="30" compileSdkVersionCodename="11" package="com.locojoy.mt2.mi" platformBuildVersionCode="30" platformBuildVersionName="11">
+  <uses-sdk minSdkVersion="21" targetSdkVersion="30">
+  </uses-sdk>
+  <uses-feature glEsVersion="0x20000">
+  </uses-feature>
+  <uses-permission name="android.permission.INTERNET">
+  </uses-permission>
+  <uses-permission name="android.permission.VIBRATE">
+  </uses-permission>
+  <uses-permission name="android.permission.ACCESS_NETWORK_STATE">
+  </uses-permission>
+  <uses-permission name="android.permission.ACCESS_FINE_LOCATION">
+  </uses-permission>
+  <uses-feature name="android.hardware.location.gps" required="false">
+  </uses-feature>
+  <uses-feature name="android.hardware.location" required="false">
+  </uses-feature>
+  <uses-feature name="android.hardware.sensor.accelerometer" required="false">
+  </uses-feature>
+  <uses-feature name="android.hardware.touchscreen" required="false">
+  </uses-feature>
+  <uses-feature name="android.hardware.touchscreen.multitouch" required="false">
+  </uses-feature>
+  <uses-feature name="android.hardware.touchscreen.multitouch.distinct" required="false">
+  </uses-feature>
+  <uses-permission name="com.xiaomi.sdk.permission.PAYMENT">
+  </uses-permission>
+  <queries>
+    <package name="com.xiaomi.gamecenter">
+    </package>
+    <package name="com.xiaomi.market">
+    </package>
+    <package name="com.xiaomi.gamecenter.sdk.service">
+    </package>
+    <package name="com.eg.android.AlipayGphone">
+    </package>
+    <package name="com.tencent.mm">
+    </package>
+    <package name="com.tencent.mobileqq">
+    </package>
+    <package name="com.sina.weibo">
+    </package>
+    <package name="com.miui.cloudservice">
+    </package>
+    <package name="com.xiaomi.xmsf">
+    </package>
+    <package name="com.miui.securitycenter">
+    </package>
+    <intent>
+      <action name="*">
+      </action>
+      <data scheme="tbopen">
+      </data>
+    </intent>
+    <package name="com.eg.android.AlipayGphoneRC">
+    </package>
+    <package name="hk.alipay.wallet">
+    </package>
+  </queries>
+  <supports-screens anyDensity="true" smallScreens="true" normalScreens="true" largeScreens="true" resizeable="true">
+  </supports-screens>
+  <uses-permission name="android.permission.ACCESS_WIFI_STATE">
+  </uses-permission>
+  <application theme="@0x7f090007" label="@0x7f080011" icon="@0x7f070000" name="com.locojoy.connector.base.BaseApplication" allowBackup="false" supportsRtl="true" isGame="true" fullBackupContent="@0x7f0a0000" usesCleartextTraffic="true">
+    <activity theme="@0x7f090006" name="com.locojoy.sdk.SplashActivity" exported="true" screenOrientation="6">
+      <intent-filter>
+        <action name="android.intent.action.MAIN">
+        </action>
+        <category name="android.intent.category.LAUNCHER">
+        </category>
+      </intent-filter>
+      <meta-data name="android.app.lib_name" value="">
+      </meta-data>
+    </activity>
+    <activity theme="@0x7f090008" name="com.locojoy.sdk.MainActivity" exported="true" launchMode="2" screenOrientation="6" configChanges="0x40003fff" hardwareAccelerated="false">
+      <meta-data name="unityplayer.UnityActivity" value="true">
+      </meta-data>
+      <meta-data name="android.notch_support" value="true">
+      </meta-data>
+    </activity>
+    <meta-data name="unity.splash-mode" value="2">
+    </meta-data>
+    <meta-data name="unity.splash-enable" value="true">
+    </meta-data>
+    <meta-data name="notch.config" value="portrait|landscape">
+    </meta-data>
+    <meta-data name="unity.build-id" value="24c32506-20ac-4261-b7c4-9ea56b105c09">
+    </meta-data>
+    <meta-data name="unityplayer.SkipPermissionsDialog" value="true">
+    </meta-data>
+    <meta-data name="publish_channel" value="xiaomi">
+    </meta-data>
+    <meta-data name="publish_channel_version" value="3.3.0.7">
+    </meta-data>
+    <meta-data name="miGameAppId" value="mi_2882303761517710642">
+    </meta-data>
+    <meta-data name="miGameAppKey" value="mi_5571771081642">
+    </meta-data>
+    <provider name="com.xiaomi.gamecenter.sdk.MiOauthProvider" enabled="true" exported="false" authorities="com.locojoy.mt2.mi.mi_provider">
+    </provider>
+    <activity theme="@0x7f090005" name="com.locojoy.connector.domestic.view.WebViewActivity" exported="true" screenOrientation="6">
+    </activity>
+    <meta-data name="locojoy_game_id" value="67">
+    </meta-data>
+    <meta-data name="locojoy_game_key" value="da20c5b0c715cb44d4b369fbbdd25fcd">
+    </meta-data>
+    <meta-data name="locojoy_sdk_debug" value="false">
+    </meta-data>
+    <meta-data name="publish_channel_id" value="206700700">
+    </meta-data>
+    <activity theme="@0x01030011" name="com.xiaomi.gamecenter.sdk.ui.MiActivity" screenOrientation="3" configChanges="0x680">
+    </activity>
+    <activity theme="@0x01030011" name="com.xiaomi.gamecenter.sdk.ui.PayListActivity" exported="true" screenOrientation="3" configChanges="0x680">
+    </activity>
+    <activity theme="@0x01030011" name="com.xiaomi.gamecenter.sdk.hy.dj.HyDjActivity" exported="true" configChanges="0x480">
+    </activity>
+    <activity theme="@0x01030011" name="com.xiaomi.gamecenter.sdk.ui.fault.ViewFaultNoticeActivity" excludeFromRecents="true" screenOrientation="3" configChanges="0x480">
+    </activity>
+    <activity theme="@0x01030011" name="com.xiaomi.gamecenter.sdk.ui.notice.NoticeActivity" excludeFromRecents="true" screenOrientation="3" configChanges="0x480">
+    </activity>
+    <activity theme="@0x01030010" name="com.xiaomi.gamecenter.sdk.ui.MiPayAntiActivity" screenOrientation="3" configChanges="0x480">
+    </activity>
+    <activity theme="@0x01030010" name="com.xiaomi.gamecenter.sdk.ui.MiVerifyActivity" screenOrientation="3" configChanges="0x480" hardwareAccelerated="true">
+    </activity>
+    <activity theme="@0x01030011" name="com.xiaomi.gamecenter.sdk.ui.ForceInterceptActivity" exported="false" excludeFromRecents="true" screenOrientation="3" configChanges="0x4b0">
+    </activity>
+    <activity name="com.xiaomi.gamecenter.sdk.ui.LoginRiskVerifyActivity" excludeFromRecents="true" screenOrientation="3" configChanges="0x480">
+    </activity>
+    <meta-data name="mi_game_cid_option" value="49A82B6A7C2039D6C82A186CAA2996BB">
+    </meta-data>
+    <meta-data name="mi_game_sdk" value="true">
+    </meta-data>
+    <activity theme="@0x01030010" name="com.xiaomi.gamecenter.sdk.anti.ui.MiAntiAlertActivity" exported="true" excludeFromRecents="true" screenOrientation="3" configChanges="0x480">
+      <intent-filter>
+        <data scheme="mioauthsdk" host="open_anti_alert">
+        </data>
+        <category name="android.intent.category.DEFAULT">
+        </category>
+        <action name="android.intent.action.VIEW">
+        </action>
+      </intent-filter>
+    </activity>
+    <service name="com.xiaomi.gamecenter.sdk.MiGameService" enabled="true" exported="true">
+      <intent-filter>
+        <action name="com.xiaomi.gamecenter.jar.service">
+        </action>
+      </intent-filter>
+    </service>
+    <uses-library name="org.apache.http.legacy" required="false">
+    </uses-library>
+    <activity theme="@0x01030006" name="com.alipay.sdk.app.H5PayActivity" exported="false" configChanges="0x40003df4">
+    </activity>
+    <activity theme="@0x01030006" name="com.alipay.sdk.app.H5AuthActivity" exported="false" configChanges="0x40003df4">
+    </activity>
+    <activity theme="@0x01030010" name="com.alipay.sdk.app.PayResultActivity" exported="true" launchMode="3" configChanges="0x40003df4">
+    </activity>
+    <activity theme="@0x01030010" name="com.alipay.sdk.app.AlipayResultActivity" exported="true" launchMode="2" configChanges="0x40003df4">
+    </activity>
+    <activity name="com.alipay.sdk.app.H5OpenAuthActivity" exported="false" screenOrientation="3" configChanges="0x40003df4" windowSoftInputMode="0x12">
+    </activity>
+    <activity theme="@0x01030010" name="com.alipay.sdk.app.APayEntranceActivity" exported="false" configChanges="0x40003df4">
+    </activity>
+    <activity theme="@0x7f090001" name="com.example.HelpBot.activity.HelpBotActivity" exported="false" launchMode="2" windowSoftInputMode="0x12">
+    </activity>
+  </application>
+</manifest>
