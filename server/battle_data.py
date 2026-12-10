@@ -1,4 +1,5 @@
 """Starter hero bag and dungeon combat/settlement builders backed by game TSV tables."""
+import datetime
 import json
 import os
 import random
@@ -7,6 +8,7 @@ from typing import Any, Dict, List, Tuple
 
 import codec
 import fastbuf_auto
+import pay_common
 
 _SAVE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'save_10001.json')
 _TSV_CANDIDATES = [
@@ -72,24 +74,119 @@ def _load_trench_monsters() -> Dict[int, Dict[str, Any]]:
 TRENCH_MONSTERS: Dict[int, Dict[str, Any]] = _load_trench_monsters()
 
 
-def _load_dup_chapters() -> Dict[int, set]:
+def _load_trench_drops() -> Dict[Tuple[int, int], List[int]]:
+    """从普通/精英关卡表加载每关的可掉落道具 entry 列表（dorp_desc_type==4）。"""
+    drops: Dict[Tuple[int, int], List[int]] = {}
+    for dup_type, fname in ((0, 'trench_normal_config.tsv.bytes'), (1, 'trench_elite_config.tsv.bytes')):
+        path = os.path.join(_TSV_DIR, fname)
+        if not os.path.exists(path):
+            continue
+        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                cols = line.rstrip('\r\n').split('\t')
+                if not cols or not cols[0].isdigit() or len(cols) <= 20:
+                    continue
+                tid = int(cols[0])
+                types = [x.strip() for x in cols[19].split('|')] if cols[19].strip() else []
+                entries = [x.strip() for x in cols[20].split('|')] if cols[20].strip() else []
+                item_ids: List[int] = []
+                for idx, e_str in enumerate(entries):
+                    if not e_str.lstrip('-').isdigit():
+                        continue
+                    eid = int(e_str)
+                    dtype = types[idx] if idx < len(types) else '4'
+                    if eid >= 0 and dtype == '4':
+                        item_ids.append(eid)
+                if item_ids:
+                    drops[(dup_type, tid)] = item_ids
+    return drops
+
+
+TRENCH_DROPS: Dict[Tuple[int, int], List[int]] = _load_trench_drops()
+
+
+def roll_trench_drop_items(dup_type: int, trench: int) -> List[int]:
+    """为单次扫荡/关卡结算抽取至少 1 个该关卡配置的掉落道具。"""
+    pool = TRENCH_DROPS.get((int(dup_type), int(trench)))
+    if not pool:
+        pool = TRENCH_DROPS.get((0, int(trench))) or [774, 775]
+    picked = [random.choice(pool)]
+    if len(pool) > 1 and random.random() < 0.5:
+        picked.append(random.choice(pool))
+    return picked
+
+
+def _load_dup_chapters(col_idx: int = 2) -> Dict[int, set]:
     path = os.path.join(_TSV_DIR, 'duplicate_config.tsv.bytes')
     chapters: Dict[int, set] = {}
     if not os.path.exists(path):
+        if col_idx == 4:
+            return {0: set(range(0, 6)), 1: set(range(6, 11))}
         return {0: set(range(0, 10)), 1: set(range(10, 20))}
     with open(path, 'r', encoding='utf-8', errors='replace') as f:
         f.readline()
         for line in f:
             cols = line.rstrip('\r\n').split('\t')
-            if cols and cols[0].isdigit() and len(cols) > 2:
+            if cols and cols[0].isdigit() and len(cols) > col_idx:
                 did = int(cols[0])
-                tids = {int(x) for x in cols[2].split('|') if x.isdigit()}
+                tids = {int(x) for x in cols[col_idx].split('|') if x.isdigit()}
                 if tids:
                     chapters[did] = tids
     return chapters
 
 
-DUP_CHAPTER_TRENCHES: Dict[int, set] = _load_dup_chapters()
+def _load_elite_limits() -> Dict[int, int]:
+    path = os.path.join(_TSV_DIR, 'trench_elite_config.tsv.bytes')
+    limits: Dict[int, int] = {}
+    if not os.path.exists(path):
+        return limits
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            cols = line.rstrip('\r\n').split('\t')
+            if len(cols) > 14 and cols[0].isdigit() and cols[14].lstrip('-').isdigit():
+                lim = int(cols[14])
+                if lim > 0:
+                    limits[int(cols[0])] = lim
+    return limits
+
+
+ELITE_DAILY_DEFAULT_LIMIT = 3
+DUP_CHAPTER_TRENCHES: Dict[int, set] = _load_dup_chapters(2)
+DUP_ELITE_TRENCHES: Dict[int, set] = _load_dup_chapters(4)
+ELITE_TRENCH_LIMITS: Dict[int, int] = _load_elite_limits()
+
+
+def ensure_elite_daily_state(state: Dict[str, Any] = None) -> Dict[str, Any]:
+    st = PROGRESS_STATE if state is None else state
+    today = time.strftime('%Y-%m-%d')
+    if st.get('eliteDailyDate') != today:
+        st['eliteDailyDate'] = today
+        st['eliteUsedToday'] = {}
+        st['dupBuyTimes'] = {}
+    st.setdefault('eliteProgress', 0)
+    st.setdefault('elitePassed', {})
+    st.setdefault('eliteUsedToday', {})
+    st.setdefault('dupBuyTimes', {})
+    return st
+
+
+def get_elite_trench_remain(trench: int, state: Dict[str, Any] = None) -> Tuple[int, int, int]:
+    st = ensure_elite_daily_state(state)
+    limit = ELITE_TRENCH_LIMITS.get(int(trench), ELITE_DAILY_DEFAULT_LIMIT)
+    used = int(st.get('eliteUsedToday', {}).get(str(trench), 0))
+    buy_times = int(st.get('dupBuyTimes', {}).get(str(trench), 0))
+    remain = max(0, limit * (1 + buy_times) - used)
+    grade = int(st.get('elitePassed', {}).get(str(trench), 0))
+    return remain, grade, buy_times
+
+
+def consume_elite_trench_times(trench: int, count: int = 1, state: Dict[str, Any] = None) -> None:
+    st = ensure_elite_daily_state(state)
+    used_map = st.setdefault('eliteUsedToday', {})
+    key = str(trench)
+    used_map[key] = int(used_map.get(key, 0)) + max(0, int(count))
 
 
 def _load_lv_table(filename: str) -> Dict[int, int]:
@@ -247,6 +344,10 @@ def load_progress() -> Dict[str, Any]:
                 data.setdefault('headFrameEntry', 0)
                 data.setdefault('signature', '')
                 data.setdefault('titleEntry', 0)
+                data.setdefault('eliteProgress', 0)
+                data.setdefault('elitePassed', {})
+                data.setdefault('eliteUsedToday', {})
+                data.setdefault('dupBuyTimes', {})
                 data.setdefault('cards', default_cards)
                 if not data.get('items'):
                     data['items'] = dict(DEFAULT_ITEMS)
@@ -266,6 +367,10 @@ def load_progress() -> Dict[str, Any]:
         'headFrameEntry': 0,
         'signature': '',
         'titleEntry': 0,
+        'eliteProgress': 0,
+        'elitePassed': {},
+        'eliteUsedToday': {},
+        'dupBuyTimes': {},
         'cards': default_cards,
         'items': dict(DEFAULT_ITEMS),
     }
@@ -352,9 +457,10 @@ def _make_skill_lvs(skills: List[int], lv: int) -> List[Dict[str, int]]:
 
 
 def _make_hero_actor(cid: int) -> Dict[str, Any]:
-    spec = STARTER_HEROES.get(cid, STARTER_HEROES[1001])
+    spec = _get_card_spec(cid)
     cstate = PROGRESS_STATE.get('cards', {}).get(str(cid), {'level': 1, 'curExp': 0})
     lv = int(cstate.get('level', 1))
+    star_lv = int(cstate.get('starLv', 1))
     hp = 1000 + (lv - 1) * 200
     atk = 75 + (lv - 1) * 18
     all_skills = list(spec['normalSkills']) + [
@@ -370,7 +476,7 @@ def _make_hero_actor(cid: int) -> Dict[str, Any]:
         'hate': 1,
         'level': lv,
         'quality': 1,
-        'starlv': 1,
+        'starlv': star_lv,
         'maxHp': hp,
         'attack': atk,
         'physicsDefence': 8 + (lv - 1) * 2,
@@ -381,7 +487,9 @@ def _make_hero_actor(cid: int) -> Dict[str, Any]:
         'beHealMod': 10000,
         'healMod': 10000,
         'attackSpeed': 1.0,
+        'energyRecover': 50,
         'energyRecoverOnAttack': 100,
+        'energyMod': 10000,
         'normalSkills': list(spec['normalSkills']),
         'activeSkill': spec['activeSkill'],
         'foremostSkill': spec['foremostSkill'],
@@ -426,7 +534,9 @@ def _make_monster_actor(entry: int, hp: int, attack: int,
         'beHealMod': 10000,
         'healMod': 10000,
         'attackSpeed': 1.0,
+        'energyRecover': 0,
         'energyRecoverOnAttack': 80,
+        'energyMod': 10000,
         'normalSkills': list(normal_skills or [162]),
         'activeSkill': active_skill,
         'foremostSkill': -1,
@@ -529,9 +639,19 @@ def build_s2c_duplicate_end(last_dup: Dict[str, Any], passed: bool = True,
     if passed:
         dup_out['grade'] = 3
         trench = int(dup_out.get('trenchEntry', 0))
-        PROGRESS_STATE['passed'][str(trench)] = 3
-        if trench + 1 > int(PROGRESS_STATE.get('normalProgress', 0)):
-            PROGRESS_STATE['normalProgress'] = trench + 1
+        dup_type = int(dup_out.get('dupType', 0))
+        if dup_type == 1:
+            ensure_elite_daily_state(PROGRESS_STATE)
+            PROGRESS_STATE.setdefault('elitePassed', {})[str(trench)] = 3
+            if trench + 1 > int(PROGRESS_STATE.get('eliteProgress', 0)):
+                PROGRESS_STATE['eliteProgress'] = trench + 1
+            consume_elite_trench_times(trench, 1, PROGRESS_STATE)
+            phy_cost = 12
+        else:
+            PROGRESS_STATE.setdefault('passed', {})[str(trench)] = 3
+            if trench + 1 > int(PROGRESS_STATE.get('normalProgress', 0)):
+                PROGRESS_STATE['normalProgress'] = trench + 1
+            phy_cost = 6
 
         # Player XP & leveling
         u_lv = int(PROGRESS_STATE.get('level', 1))
@@ -548,7 +668,7 @@ def build_s2c_duplicate_end(last_dup: Dict[str, Any], passed: bool = True,
         PROGRESS_STATE['level'] = u_lv
         PROGRESS_STATE['exp'] = u_exp
         PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + 200
-        PROGRESS_STATE['phyForce'] = max(0, int(PROGRESS_STATE.get('phyForce', 120)) - 6)
+        PROGRESS_STATE['phyForce'] = max(0, int(PROGRESS_STATE.get('phyForce', 120)) - phy_cost)
 
         # Card XP & leveling (capped at player level)
         now = int(time.time())
@@ -567,8 +687,7 @@ def build_s2c_duplicate_end(last_dup: Dict[str, Any], passed: bool = True,
                     break
             cs['level'] = c_lv
             cs['curExp'] = c_exp
-            if cid in STARTER_HEROES:
-                updated_cards.append(_build_card_dict(cid, STARTER_HEROES[cid], now))
+            updated_cards.append(_build_card_dict(cid, _get_card_spec(cid), now))
 
         save_progress(PROGRESS_STATE)
 
@@ -594,17 +713,33 @@ def build_s2c_duplicate_progress() -> bytes:
     payload = fastbuf_auto.encode_class('S2C_GetDuplicateProgress', {
         'result': 0,
         'normalProgress': int(PROGRESS_STATE.get('normalProgress', 0)),
+        'eliteProgress': int(PROGRESS_STATE.get('eliteProgress', 0)),
     })
     return codec.Frame(opcode=68, payload=payload).pack()
 
 
 def build_s2c_duplicate_remain(dup_type: int = 0, dup_entry: int = 0) -> bytes:
-    allowed = DUP_CHAPTER_TRENCHES.get(dup_entry)
-    remain_list = [
-        {'entry': int(k), 'remain': 99, 'grade': int(v), 'buy_times': 0}
-        for k, v in PROGRESS_STATE.get('passed', {}).items()
-        if allowed is None or int(k) in allowed
-    ]
+    if dup_type == 1:
+        st = ensure_elite_daily_state(PROGRESS_STATE)
+        allowed = DUP_ELITE_TRENCHES.get(dup_entry)
+        if allowed:
+            trench_ids = sorted(allowed)
+        else:
+            keys = set(st.get('elitePassed', {}).keys()) | set(st.get('eliteUsedToday', {}).keys()) | set(st.get('dupBuyTimes', {}).keys())
+            trench_ids = sorted(int(k) for k in keys if str(k).lstrip('-').isdigit())
+        remain_list = []
+        for tid in trench_ids:
+            remain, grade, buy_times = get_elite_trench_remain(tid, st)
+            remain_list.append({'entry': tid, 'remain': remain, 'grade': grade, 'buy_times': buy_times})
+    elif dup_type == 17:
+        remain_list = []
+    else:
+        allowed = DUP_CHAPTER_TRENCHES.get(dup_entry)
+        remain_list = [
+            {'entry': int(k), 'remain': -1, 'grade': int(v), 'buy_times': 0}
+            for k, v in PROGRESS_STATE.get('passed', {}).items()
+            if allowed is None or int(k) in allowed
+        ]
     payload = fastbuf_auto.encode_class('S2C_GetDuplicateRemain', {
         'result': 0,
         'dupType': dup_type,
@@ -1050,6 +1185,20 @@ def build_s2c_sell_item(payload: bytes) -> bytes:
     return codec.Frame(opcode=884, payload=out).pack()
 
 
+MAX_USER_EXP_POOL_LIMIT = 99999999
+DEFAULT_EXP_POOL = 100000
+
+
+def get_exp_pool_status(state: Dict[str, Any] = None) -> Dict[str, int]:
+    """获取玩家英雄经验池数值与上限（对应 FastBuf.User.exp_pool / exp_pool_limit）."""
+    st = PROGRESS_STATE if state is None else state
+    cur = max(0, int(st.get('expPool', DEFAULT_EXP_POOL)))
+    return {
+        'exp_pool': min(cur, MAX_USER_EXP_POOL_LIMIT),
+        'exp_pool_limit': MAX_USER_EXP_POOL_LIMIT,
+    }
+
+
 def build_s2c_use_item(payload: bytes) -> bytes:
     r = codec.FastBufReader(payload)
     r.i64(); r.i32(); r.i32()
@@ -1060,17 +1209,46 @@ def build_s2c_use_item(payload: bytes) -> bytes:
     select_index = r.i32()
     cur = int(PROGRESS_STATE.get('items', {}).get(str(item_entry), 0))
     actual = min(cur, use_num) if cur > 0 else 0
-    rem = consume_item(item_entry, actual, save=False)
     meta = ITEM_META.get(item_entry, {})
     itype = meta.get('type', 0)
     param0 = meta.get('param0', 0)
+    if itype == 4 and actual > 0:
+        cur_pool = max(0, int(PROGRESS_STATE.get('expPool', DEFAULT_EXP_POOL)))
+        if cur_pool >= MAX_USER_EXP_POOL_LIMIT:
+            out_err = fastbuf_auto.encode_class('S2C_UseItem', {
+                'result': 1,
+                'useItem': {'entry': item_entry, 'num': cur, 'diff': 0},
+                'gold': int(PROGRESS_STATE.get('gold', 100000)),
+                'changeCard': [],
+                'reward': {
+                    'gold': 0,
+                    'exp': 0,
+                    'stone': 0,
+                    'phyforce': 0,
+                    'exp_pool': 0,
+                    'need_add_drop_item': False,
+                    'items': [],
+                },
+                'phy': int(PROGRESS_STATE.get('phyForce', 120)),
+                'consumeItem': {'entry': -1, 'num': 0, 'diff': 0},
+            })
+            return codec.Frame(opcode=882, payload=out_err).pack()
+    rem = consume_item(item_entry, actual, save=False)
     reward_gold = 0
     reward_stone = 0
     reward_phyforce = 0
     reward_exp = 0
+    reward_exp_pool = 0
     reward_items: List[Dict[str, int]] = []
     if actual > 0:
-        if itype == 5:  # 小金龙等金币道具
+        if itype == 4:  # ItemCategory_Exp 魔法泉水/药剂/奶酪/松露等
+            cur_pool = max(0, int(PROGRESS_STATE.get('expPool', DEFAULT_EXP_POOL)))
+            gain_pool = max(1, param0) * actual
+            new_pool = min(MAX_USER_EXP_POOL_LIMIT, cur_pool + gain_pool)
+            actual_gain = max(0, new_pool - cur_pool)
+            PROGRESS_STATE['expPool'] = new_pool
+            reward_exp_pool += actual_gain
+        elif itype == 5:  # 小金龙等金币道具
             gain_gold = max(1000, param0) * actual
             PROGRESS_STATE['gold'] = int(PROGRESS_STATE.get('gold', 100000)) + gain_gold
             reward_gold += gain_gold
@@ -1099,7 +1277,7 @@ def build_s2c_use_item(payload: bytes) -> bytes:
                     PROGRESS_STATE['exp'] = int(PROGRESS_STATE.get('exp', 0)) + total_gain
                     reward_exp += total_gain
     save_progress(PROGRESS_STATE)
-    has_reward = bool(reward_items or reward_gold or reward_stone or reward_phyforce or reward_exp)
+    has_reward = bool(reward_items or reward_gold or reward_stone or reward_phyforce or reward_exp or reward_exp_pool)
     out = fastbuf_auto.encode_class('S2C_UseItem', {
         'result': 0,
         'useItem': {'entry': item_entry, 'num': rem, 'diff': -actual},
@@ -1110,6 +1288,7 @@ def build_s2c_use_item(payload: bytes) -> bytes:
             'exp': reward_exp,
             'stone': reward_stone,
             'phyforce': reward_phyforce,
+            'exp_pool': reward_exp_pool,
             'need_add_drop_item': has_reward,
             'items': reward_items,
         },
@@ -1307,52 +1486,35 @@ def _load_pay_products() -> Dict[str, Dict[str, Any]]:
                     price = int(c[2]) if c[2].lstrip('-').isdigit() else 0
                     pts = int(c[3]) if c[3].lstrip('-').isdigit() else 0
                     products.setdefault(pid, {'price': max(0, price), 'points': max(0, pts), 'bonus': 0, 'items': []})
+    for pid, meta in pay_common.load_extra_pay_products(_TSV_DIR).items():
+        products.setdefault(pid, meta)
     return products
 
 
 PAY_PRODUCTS: Dict[str, Dict[str, Any]] = _load_pay_products()
 ORDERS_STATE: Dict[str, Dict[str, Any]] = {}
-_PAY_SETTLED_CALLBACK = None
 
 
 def set_pay_settled_callback(callback) -> None:
-    """注册订单结算后的联动回调（如福利系统解锁与道具发放）。"""
-    global _PAY_SETTLED_CALLBACK
-    _PAY_SETTLED_CALLBACK = callback
+    """注册订单结算后的联动回调（通过 pay_common 支持多模块共存）。"""
+    pay_common.register_pay_callback(callback)
 
 
 def build_s2c_req_pay_order_id(payload: bytes) -> bytes:
-    r = codec.FastBufReader(payload)
-    r.i64(); r.i32(); r.i32()
-    _platform = r.i32()
-    goods_id = r.string()
-    buy_count = max(1, r.i32())
-    _channel_id = r.i32()
-    _device_id = r.string()
-    order_key = r.i32()
-
-    order_id = f"ORD|{goods_id}|{buy_count}|{int(time.time() * 1000)}|{order_key}"
-    ORDERS_STATE[order_id] = {'goodsId': goods_id, 'buyCount': buy_count}
-
-    out = fastbuf_auto.encode_class('S2C_ReqPayOrderId', {
-        'result': 0,
-        'orderId': order_id,
-        'goodsId': goods_id,
-        'orderKey': order_key,
-    })
-    return codec.Frame(opcode=576, payload=out).pack()
+    return pay_common.handle_req_pay_order_id(payload, ORDERS_STATE)
 
 
 def _build_vip_level_dict(vip_exp: int, vip_lv: int, change_stone: int = 0) -> Dict[str, Any]:
     """构造 VipLevel FastBuf 字典。"""
+    phy_status = get_phyforce_buy_status(PROGRESS_STATE, vip_lv=vip_lv)
     return {
         'change_stone': change_stone,
         'vip_value': vip_exp,
         'level': vip_lv,
         'dup_smash_times': 50,
-        'phyforce_buy_times': 0,
-        'max_phy_buy_times': 20,
-        'buy_phy_cost': 50,
+        'phyforce_buy_times': phy_status['phyforce_buy_times'],
+        'max_phy_buy_times': phy_status['max_phy_buy_times'],
+        'buy_phy_cost': phy_status['buy_phy_cost'],
         'void_tower': 5,
         'dungeons_1_times': 5,
         'dungeons_2_times': 5,
@@ -1369,118 +1531,53 @@ def _build_vip_level_dict(vip_exp: int, vip_lv: int, change_stone: int = 0) -> D
 
 
 def _settle_order(order_id: str, goods_id: str, buy_count: int = 1, add_points: int = 0) -> int:
-    """按商品配置结算符石/VIP经验/累计充值金额/附加道具并持久化，返回本次发放符石数。"""
-    settled = PROGRESS_STATE.setdefault('settledOrders', [])
-    if order_id in settled:
-        return 0
-    cp = PROGRESS_STATE.setdefault('chargedProducts', [])
-    prod = PAY_PRODUCTS.get(goods_id)
-    if prod:
-        base_pts = int(prod.get('points', 60))
-        bonus_pts = int(prod.get('bonus', 0))
-        price_yuan = int(prod.get('price', max(1, base_pts // 10))) * buy_count
-        # 福利直购商品不走充值档位首充双倍，按配置精确发钻
-        if prod.get('no_first_double'):
-            total_stone = (base_pts + bonus_pts) * buy_count
-        elif goods_id and goods_id not in cp:
-            total_stone = base_pts * 2 * buy_count
-        else:
-            total_stone = (base_pts + bonus_pts) * buy_count
-        for iid, icnt in prod.get('items', []):
-            add_item(iid, icnt * buy_count, save=False)
-    else:
-        total_stone = max(60, add_points)
-        price_yuan = max(1, total_stone // 10)
-
-    vip_add = price_yuan * 10
-    PROGRESS_STATE['stone'] = int(PROGRESS_STATE.get('stone', 10000)) + total_stone
-    PROGRESS_STATE['vipExp'] = int(PROGRESS_STATE.get('vipExp', 0)) + vip_add
-    PROGRESS_STATE['totalRechargeYuan'] = int(PROGRESS_STATE.get('totalRechargeYuan', 0)) + price_yuan
-    PROGRESS_STATE['totalRechargeCount'] = int(PROGRESS_STATE.get('totalRechargeCount', 0)) + 1
-    hist = PROGRESS_STATE.setdefault('rechargeHistory', [])
-    hist.append({
-        'time': int(time.time()),
-        'goodsId': goods_id,
-        'yuan': price_yuan,
-        'stone': total_stone,
-        'vipExp': vip_add,
-    })
-    if len(hist) > 50:
-        del hist[:-50]
-    if goods_id and goods_id not in cp:
-        cp.append(goods_id)
-    settled.append(order_id)
-    if len(settled) > 200:
-        del settled[:-100]
-    if _PAY_SETTLED_CALLBACK is not None and goods_id:
-        _PAY_SETTLED_CALLBACK(goods_id, buy_count)
-    save_progress(PROGRESS_STATE)
-    return total_stone
+    """委托 pay_common.settle_direct_purchase 统一结算直购订单并返回本次发放符石数。"""
+    res = pay_common.settle_direct_purchase(
+        order_id,
+        goods_id,
+        buy_count=buy_count,
+        add_points=add_points,
+        progress_state=PROGRESS_STATE,
+        pay_products=PAY_PRODUCTS,
+        add_item_fn=add_item,
+        save_fn=save_progress,
+    )
+    return res.added_stone
 
 
 def build_s2c_req_query_order_id(payload: bytes) -> bytes:
-    r = codec.FastBufReader(payload)
-    r.i64(); r.i32(); r.i32()
-    _platform = r.i32()
-    order_id = r.string()
-    add_points = r.i32()
-
-    oinfo = ORDERS_STATE.get(order_id)
-    if not oinfo and order_id.startswith('ORD|'):
-        parts = order_id.split('|')
-        oinfo = {'goodsId': parts[1] if len(parts) > 1 else '', 'buyCount': int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1}
-    goods_id = oinfo['goodsId'] if oinfo else order_id
-    buy_count = oinfo['buyCount'] if oinfo else 1
-    total_stone = _settle_order(order_id, goods_id, buy_count=buy_count, add_points=add_points)
-
-    vip_exp = int(PROGRESS_STATE.get('vipExp', 0))
-    vip_lv = min(15, 1 + vip_exp // 500)
-    cp_list = '|'.join(PROGRESS_STATE.get('chargedProducts', []))
-
-    out = fastbuf_auto.encode_class('S2C_ReqQueryOrderId', {
-        'result': 0,
-        'orderId': order_id,
-        'stone': int(PROGRESS_STATE.get('stone', 10000)),
-        'addPoints': total_stone,
-        'vip_data': {'vip_lv': vip_lv, 'vip_1_time': 0, 'vip_2_time': 0},
-        'vip_level': _build_vip_level_dict(vip_exp, vip_lv, change_stone=total_stone),
-        'phyforce_buy_times': 0,
-        'fristChargeReward': 1,
-        'charge_product_id_list': cp_list,
-    })
-    return codec.Frame(opcode=578, payload=out).pack()
+    return pay_common.handle_req_query_order_id(
+        payload,
+        progress_state=PROGRESS_STATE,
+        orders_state=ORDERS_STATE,
+        pay_products=PAY_PRODUCTS,
+        settle_fn=_settle_order,
+        build_vip_level_fn=_build_vip_level_dict,
+        get_vip_level_fn=_get_vip_level,
+    )
 
 
 def build_s2c_query_tx_balance(payload: bytes) -> bytes:
-    """处理 C2S_QueryTxBalance(1061)：若携带新 payToken（如 'locojoy.immt.d.chs.3|1796825550000'）则结算发钻并返回 isChange=1。"""
-    r = codec.FastBufReader(payload)
-    r.i64(); r.i32(); r.i32()
-    _open_key = r.string()
-    pay_token = r.string()
+    """处理 C2S_QueryTxBalance(1061)：委托 pay_common 统一结算并返回 isChange=1 与原 payToken。"""
+    return pay_common.handle_query_tx_balance(
+        payload,
+        progress_state=PROGRESS_STATE,
+        orders_state=ORDERS_STATE,
+        pay_products=PAY_PRODUCTS,
+        settle_fn=_settle_order,
+        build_vip_level_fn=_build_vip_level_dict,
+        get_vip_level_fn=_get_vip_level,
+    )
 
-    added = 0
-    is_change = 0
-    resp_token = ''
-    if pay_token and ('|' in pay_token or pay_token in PAY_PRODUCTS):
-        goods_id = pay_token.split('|', 1)[0]
-        was_settled = pay_token in PROGRESS_STATE.get('settledOrders', [])
-        added = _settle_order(pay_token, goods_id, buy_count=1, add_points=0)
-        if not was_settled and (added > 0 or goods_id in PAY_PRODUCTS):
-            is_change = 1
-            resp_token = pay_token
 
-    vip_exp = int(PROGRESS_STATE.get('vipExp', 0))
-    vip_lv = min(15, 1 + vip_exp // 500)
-    out = fastbuf_auto.encode_class('S2C_QueryTxBalance', {
-        'result': 0,
-        'balance': int(PROGRESS_STATE.get('stone', 10000)),
-        'vip_level': _build_vip_level_dict(vip_exp, vip_lv, change_stone=added),
-        'phyForce': int(PROGRESS_STATE.get('phyForce', 120)),
-        'gold': int(PROGRESS_STATE.get('gold', 100000)),
-        'isChange': is_change,
-        'payToken': resp_token,
-    })
-    return codec.Frame(opcode=1062, payload=out).pack()
+def build_s2c_can_pay_flag() -> bytes:
+    """处理 C2S_Can_Pay_Flag(1800 -> 1801)。"""
+    return pay_common.handle_can_pay_flag()
+
+
+def build_s2c_get_buy_goods_list() -> bytes:
+    """处理 C2S_GetBuyGoodsList(4664 -> 4665)。"""
+    return pay_common.handle_get_buy_goods_list(PROGRESS_STATE)
 
 
 # VIP 特权礼包商品表（来自官方 tencent_activity_gf_config entry=4116 / tencent_store_config / tencent_reward_schema_config）
@@ -1529,6 +1626,101 @@ def _get_vip_level(vip_exp: int) -> int:
         else:
             break
     return lv
+
+
+PHYFORCE_BUY_AMOUNT = 120
+
+
+def _load_vip_phy_max_times() -> Dict[int, int]:
+    """从 vip_config.tsv.bytes 加载各 VIP 等级每日体力购买上限."""
+    default_map = {
+        0: 5, 1: 8, 2: 11, 3: 14, 4: 17, 5: 20, 6: 23, 7: 25, 8: 27, 9: 29, 10: 30,
+        11: 31, 12: 32, 13: 33, 14: 34, 15: 35, 16: 36, 17: 36, 18: 36, 19: 37,
+    }
+    path = os.path.join(_TSV_DIR, 'vip_config.tsv.bytes')
+    if not os.path.exists(path):
+        return default_map
+    table: Dict[int, int] = {}
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        f.readline()
+        for line in f:
+            c = line.rstrip('\r\n').split('\t')
+            if len(c) > 2 and c[0].lstrip('-').isdigit() and c[2].lstrip('-').isdigit():
+                table[int(c[0])] = max(0, int(c[2]))
+    return table or default_map
+
+
+def _load_phy_buy_cost_table() -> Dict[int, int]:
+    """从 tencent_buyphy_price_config.tsv.bytes (或 buy_cost_config) 加载体力购买符石价格表."""
+    default_map = {
+        0: 50, 1: 50, 2: 50, 3: 50, 4: 50, 5: 50, 6: 50,
+        7: 100, 8: 100, 9: 100, 10: 100,
+        11: 150, 12: 150, 13: 150,
+        14: 200, 15: 200, 16: 200, 17: 200,
+        18: 250, 19: 250, 20: 250,
+    }
+    path = os.path.join(_TSV_DIR, 'tencent_buyphy_price_config.tsv.bytes')
+    if os.path.exists(path):
+        table: Dict[int, int] = {}
+        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 1 and c[0].lstrip('-').isdigit() and c[1].lstrip('-').isdigit():
+                    table[int(c[0])] = max(0, int(c[1]))
+        if table:
+            return table
+    path2 = os.path.join(_TSV_DIR, 'buy_cost_config.tsv.bytes')
+    if os.path.exists(path2):
+        table2: Dict[int, int] = {}
+        with open(path2, 'r', encoding='utf-8', errors='replace') as f:
+            f.readline()
+            for line in f:
+                c = line.rstrip('\r\n').split('\t')
+                if len(c) > 4 and c[0].lstrip('-').isdigit() and c[4].lstrip('-').isdigit():
+                    table2[int(c[0])] = max(0, int(c[4]))
+        if table2:
+            return table2
+    return default_map
+
+
+_VIP_PHY_MAX_TIMES: Dict[int, int] = _load_vip_phy_max_times()
+_PHY_BUY_COST_TABLE: Dict[int, int] = _load_phy_buy_cost_table()
+
+
+def get_max_phy_buy_times(vip_lv: int) -> int:
+    if vip_lv in _VIP_PHY_MAX_TIMES:
+        return _VIP_PHY_MAX_TIMES[vip_lv]
+    if not _VIP_PHY_MAX_TIMES:
+        return 5
+    max_k = max(_VIP_PHY_MAX_TIMES)
+    return _VIP_PHY_MAX_TIMES[max_k] if vip_lv > max_k else _VIP_PHY_MAX_TIMES[min(_VIP_PHY_MAX_TIMES)]
+
+
+def get_phy_buy_cost(buy_times: int) -> int:
+    idx = max(0, int(buy_times))
+    if idx in _PHY_BUY_COST_TABLE:
+        return _PHY_BUY_COST_TABLE[idx]
+    if not _PHY_BUY_COST_TABLE:
+        return 50
+    return _PHY_BUY_COST_TABLE[max(_PHY_BUY_COST_TABLE)]
+
+
+def get_phyforce_buy_status(state: Dict[str, Any] = None, vip_lv: int = None) -> Dict[str, int]:
+    """获取今日体力购买状态（含跨天自动重置）."""
+    st = PROGRESS_STATE if state is None else state
+    today = datetime.date.today().isoformat()
+    if st.get('phyForceBuyDate') != today:
+        st['phyForceBuyDate'] = today
+        st['phyForceBuyTimes'] = 0
+    buy_times = max(0, int(st.get('phyForceBuyTimes', 0)))
+    if vip_lv is None:
+        vip_lv = _get_vip_level(int(st.get('vipExp', 0)))
+    return {
+        'phyforce_buy_times': buy_times,
+        'max_phy_buy_times': get_max_phy_buy_times(vip_lv),
+        'buy_phy_cost': get_phy_buy_cost(buy_times),
+    }
 
 
 def _build_vip_commodity(cfg: Dict[str, Any], bought_map: Dict[str, int], vip_lv: int) -> Dict[str, Any]:

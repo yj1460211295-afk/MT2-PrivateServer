@@ -547,7 +547,7 @@ def build_s2c_get_fund_rewards(payload: bytes) -> bytes:
     st = battle_data.PROGRESS_STATE
     triples = _collect_fund_reward(ftype, sub_type, rewards_index)
     if not triples:
-        out = fastbuf_auto.encode_class('S2C_GetFundRewards', {'result': 1, 'rewardsIndex': rewards_index})
+        out = fastbuf_auto.encode_class('S2C_GetFundRewards', {'result': 5, 'rewardsIndex': rewards_index})
         return codec.Frame(opcode=4729, payload=out).pack()
 
     summary = _grant_rewards(triples, st)
@@ -615,7 +615,7 @@ def build_s2c_get_one_key_fund_rewards(payload: bytes) -> bytes:
 
     if not all_triples:
         out = fastbuf_auto.encode_class('S2C_GetOneKeyFundRewards', {
-            'result': 1, 'fund_type': ftype, 'reward': _empty_battle_reward(),
+            'result': 5, 'fund_type': ftype, 'reward': _empty_battle_reward(),
         })
         return codec.Frame(opcode=4937, payload=out).pack()
 
@@ -650,7 +650,7 @@ def build_s2c_registration() -> bytes:
     today = _today_str()
     if sign.get('lastDate') == today:
         out = fastbuf_auto.encode_class('S2C_Registration', {
-            'result': 1,
+            'result': 5,
             'registrationDays': int(sign.get('count', 0)),
         })
         return codec.Frame(opcode=386, payload=out).pack()
@@ -778,7 +778,7 @@ def build_s2c_req_user_login_fund_reward(payload: bytes) -> bytes:
 
     if not claim_tiers:
         out = fastbuf_auto.encode_class('S2C_ReqUserLoginFundReward', {
-            'result': 1,
+            'result': 5,
             'day': day,
             'reward': _empty_battle_reward(),
             'cur_reward': masks,
@@ -857,7 +857,7 @@ def build_s2c_req_month_card_daily_reward(payload: bytes) -> bytes:
     now = int(time.time())
     if item is None or int(item.get('month_card_over_time', 0)) < now:
         out = fastbuf_auto.encode_class('S2C_ResMonthCardDialyReward', {
-            'result': 1,
+            'result': 5,
             'data': {'month_card_entry': entry, 'month_card_over_time': 0, 'month_card_sign_time': 0},
             'reward': _empty_battle_reward(),
         })
@@ -866,7 +866,7 @@ def build_s2c_req_month_card_daily_reward(payload: bytes) -> bytes:
     last_sign = int(item.get('month_card_sign_time', 0))
     if last_sign > 0 and datetime.date.fromtimestamp(last_sign) == datetime.date.today():
         out = fastbuf_auto.encode_class('S2C_ResMonthCardDialyReward', {
-            'result': 1,
+            'result': 5,
             'data': dict(item),
             'reward': _empty_battle_reward(),
         })
@@ -919,15 +919,17 @@ def build_s2c_user_daily_gift_info() -> bytes:
     gifts = []
     for eid, cfg in sorted(DAILY_GIFTS.items()):
         cnt = int(dg.get(str(eid), 0))
+        remaining = max(0, int(cfg['max_sell_count']) - cnt)
         gifts.append({
             'giftId': eid,
             'buy_cycle': int(cfg['reset_period']),
-            'buy_count': cnt,
-            'buy_flags': 1 if cnt >= int(cfg['max_sell_count']) else 0,
+            'buy_count': remaining,
+            'buy_flags': 1 if remaining == 0 else 0,
         })
+    day_start = int(time.mktime(datetime.date.today().timetuple()))
     out = fastbuf_auto.encode_class('S2C_UserDailyGiftInfo', {
         'result': 0,
-        'start_time': int(time.time()),
+        'start_time': day_start,
         'gifts': gifts,
     })
     return codec.Frame(opcode=4883, payload=out).pack()
@@ -937,25 +939,43 @@ def build_s2c_req_user_daily_gift(payload: bytes) -> bytes:
     """Handle C2S_ReqUserDailyGift(4880) -> S2C_ReqUserDailyGift(4881)."""
     r = _decode_session_prefix(payload)
     gift_entry = r.i32()
-    gift_count = max(1, r.i32())
+    gift_count = r.i32()
+    eff_count = gift_count if gift_count > 0 else 1
     st = battle_data.PROGRESS_STATE
     cfg = DAILY_GIFTS.get(gift_entry)
     wf = _welfare_state()
     dg = _reset_expired_daily_gifts(wf)
     cur = int(dg.get(str(gift_entry), 0))
-    if cfg is None or cur + gift_count > int(cfg['max_sell_count']):
+    pending_map = wf.setdefault('dailyGiftsPendingClaim', {})
+    pending_cnt = int(pending_map.get(str(gift_entry), 0))
+    if pending_cnt > 0 and cfg is not None:
+        # 1061 直购已发奖并记入 dailyGifts，客户端紧接着发 4880 核销时返回成功且不重复发奖
+        pending_map[str(gift_entry)] = max(0, pending_cnt - eff_count)
+        battle_data.save_progress(st)
+        remaining = max(0, int(cfg['max_sell_count']) - cur)
         out = fastbuf_auto.encode_class('S2C_ReqUserDailyGift', {
-            'result': 1, 'gift_entry': gift_entry, 'gift_count': cur, 'rewards': _empty_battle_reward(),
+            'result': 0,
+            'gift_entry': gift_entry,
+            'gift_count': remaining,
+            'rewards': _empty_battle_reward(),
         })
         return codec.Frame(opcode=4881, payload=out).pack()
 
-    summary = _grant_rewards(cfg['rewards'], st, multiplier=gift_count)
-    dg[str(gift_entry)] = cur + gift_count
+    if cfg is None or cur + eff_count > int(cfg['max_sell_count']):
+        remaining_err = max(0, int(cfg['max_sell_count']) - cur) if cfg is not None else 0
+        out = fastbuf_auto.encode_class('S2C_ReqUserDailyGift', {
+            'result': 5, 'gift_entry': gift_entry, 'gift_count': remaining_err, 'rewards': _empty_battle_reward(),
+        })
+        return codec.Frame(opcode=4881, payload=out).pack()
+
+    summary = _grant_rewards(cfg['rewards'], st, multiplier=eff_count)
+    dg[str(gift_entry)] = cur + eff_count
     battle_data.save_progress(st)
+    remaining = max(0, int(cfg['max_sell_count']) - dg[str(gift_entry)])
     out = fastbuf_auto.encode_class('S2C_ReqUserDailyGift', {
         'result': 0,
         'gift_entry': gift_entry,
-        'gift_count': dg[str(gift_entry)],
+        'gift_count': remaining,
         'rewards': summary['battle_reward'],
     })
     return codec.Frame(opcode=4881, payload=out).pack()
@@ -1037,7 +1057,7 @@ def build_s2c_req_customizing_reward(payload: bytes) -> bytes:
 
     if not ok:
         out = fastbuf_auto.encode_class('S2C_ReqCustomizingReward', {
-            'result': 1,
+            'result': 5,
             'user_id': 10001,
             'customizing_info': {
                 'gift_entry': entry,
@@ -1127,7 +1147,7 @@ def _handle_hero_gift_reward(
 
     if not ok:
         out = fastbuf_auto.encode_class(resp_class, {
-            'result': 1,
+            'result': 5,
             'user_id': 10001,
             'info': {'gift_entry': entry, 'buy_number': int(item.get('buy_number', 0)), 'buy_reward': int(item.get('buy_reward', 0)), 'reset_time': 0, 'free_reward': int(item.get('free_reward', 0))},
             'reward': _empty_battle_reward(),
@@ -1224,7 +1244,7 @@ def build_s2c_req_lottery_gift_reward(payload: bytes) -> bytes:
     item = wf.setdefault('lotteryGifts', {}).setdefault(str(entry), {'buy_number': 0, 'buy_reward': 0})
     if cfg is None or int(item.get('buy_number', 0)) >= int(cfg['limit']):
         out = fastbuf_auto.encode_class('S2C_ReqLotteryGiftReward', {
-            'result': 1,
+            'result': 5,
             'user_id': 10001,
             'info': {'gift_entry': entry, 'buy_number': int(item.get('buy_number', 0)), 'buy_reward': int(item.get('buy_reward', 0)), 'reset_time': 0},
             'reward': _empty_battle_reward(),
@@ -1373,6 +1393,8 @@ def on_pay_product_settled(goods_id: str, buy_count: int = 1) -> None:
             if cur + buy_count <= int(cfg['max_sell_count']):
                 _grant_rewards(cfg.get('rewards', []), st, multiplier=buy_count)
                 dg[str(eid)] = cur + buy_count
+                pending_map = wf.setdefault('dailyGiftsPendingClaim', {})
+                pending_map[str(eid)] = int(pending_map.get(str(eid), 0)) + buy_count
             return
 
     # 5) 私人定制

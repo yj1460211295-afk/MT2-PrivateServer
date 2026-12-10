@@ -949,3 +949,26 @@ def handle_left_gift_packet(opcode: int, payload: bytes) -> Optional[bytes]:
     if opcode == 279:     # C2S_SYNCTIMELIMITGIFTCONFIG
         return build_s2c_sync_time_limit_gift_config(payload)
     return None
+
+
+def on_pay_limit_gift_settled(goods_id: str, _buy_count: int = 1) -> None:
+    """当直购商品匹配限时弹窗礼包或限时特惠礼包时，同步标记为已购买(LIMIT_GIFT_GOT)。"""
+    if 'limitgift' in goods_id:
+        cfgs = _get_limit_gift_configs()
+        states = _ensure_active_limit_gifts()
+        for eid, cfg in cfgs.items():
+            if cfg.get('productid') == goods_id:
+                info = states.setdefault(str(eid), {'giftState': LIMIT_GIFT_GOT, 'endTime': int(time.time()) + 43200})
+                info['giftState'] = LIMIT_GIFT_GOT
+                break
+    elif 'Slimit' in goods_id:
+        cfgs = _get_super_limit_gift_configs()
+        states = _ensure_active_super_limit_gifts()
+        for eid, cfg in cfgs.items():
+            if cfg.get('productid') == goods_id:
+                info = states.setdefault(str(eid), {'giftState': LIMIT_GIFT_GOT, 'endTime': int(time.time()) + 86400})
+                info['giftState'] = LIMIT_GIFT_GOT
+                break
+
+
+battle_data.set_pay_settled_callback(on_pay_limit_gift_settled)

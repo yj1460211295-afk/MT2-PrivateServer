@@ -33,11 +33,22 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import activity_data
 import battle_data
 import codec
+import flame_battle_data
+import formation_data
+import guild_data
+import misc_play_data
+import nurture_data
+import pve_extra_data
+import pvp_data
+import quest_data
+import social_data
+import tower_beach_data
 import user_profile_data
 import fastbuf_auto
 import home_data
@@ -45,6 +56,7 @@ import huodong_data
 import left_gift_data
 import limit_lottery_data
 import rank_data
+import shop_data
 import welfare_data
 from opcodes import OPCODE_NAMES
 
@@ -53,6 +65,39 @@ LAST_COMBAT_CARDS = [1001, 1002, 1003, 1004]
 
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 LOG_FILE = None
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ASSET_ROOTS = [
+    os.path.join(_BASE_DIR, 'out', 'assets'),
+    r'D:\MT2\downloaded-resources\files\LocalCache',
+]
+
+
+def resolve_asset_path(req_path: str):
+    """将 /assets/... 或 CDN 资源路径安全映射到本地缓存目录中的文件。"""
+    prefixes = (
+        '/assets/',
+        '/MT2_S/StableRes/',
+        '/MT2_S/data/StreamingAssets/',
+        '/mt2_small/guanfang/dataAndroid2.9.15_Trunk3/StreamingAssets/',
+    )
+    rel = None
+    for p in prefixes:
+        if req_path.startswith(p):
+            rel = req_path[len(p):]
+            break
+    if rel is None:
+        return None
+    rel = urllib.parse.unquote(rel).lstrip('/\\')
+    if not rel:
+        return None
+    for root in ASSET_ROOTS:
+        if not os.path.isdir(root):
+            continue
+        root_real = os.path.realpath(root)
+        cand = os.path.realpath(os.path.join(root_real, rel))
+        if (cand == root_real or cand.startswith(root_real + os.sep)) and os.path.isfile(cand):
+            return cand
+    return None
 
 
 def log(line):
@@ -74,7 +119,7 @@ def server_list_payload(host='192.168.1.13', port=8080):
             'PlayerInfoUrl': '',
             'CommunityUrl': '',
             'ChatUrl': '',
-            'NoticeUrl': 'http://%s:%d/notice.json' % (host, port),
+            'NoticeUrl': '',
             'ConfigUrl': '',
             'ServerInfoUrl': '',
             'HorseRaceUrl': '',
@@ -186,6 +231,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'code': 0, 'data': []})
         if path in ('/health', '/ping'):
             return self._json({'ok': True})
+        asset_file = resolve_asset_path(path)
+        if asset_file:
+            with open(asset_file, 'rb') as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            log('HTTP GET %s -> asset %s (%dB)' % (self.path, os.path.basename(asset_file), len(data)))
+            return
         log('HTTP GET %s -> 404' % self.path)
         self.send_error(404)
 
@@ -236,10 +292,13 @@ class Handler(BaseHTTPRequestHandler):
                         'gold': int(st.get('gold', 100000)),
                         'stone': int(st.get('stone', 10000)),
                         'normalProgress': int(st.get('normalProgress', 0)),
+                        'eliteProgress': int(st.get('eliteProgress', 0)),
                         'newbie_step': 10034,
                         'guide_dot_step': 10034,
                         'vip_data': {'vip_lv': vip_lv, 'vip_1_time': 0, 'vip_2_time': 0},
                         'vip_level': battle_data._build_vip_level_dict(vip_exp, vip_lv),
+                        **battle_data.get_phyforce_buy_status(st, vip_lv=vip_lv),
+                        **battle_data.get_exp_pool_status(st),
                         'registrationCount': reg_cnt,
                         'registrationReward': reg_reward,
                         **home_data.get_user_home_resources(),
@@ -258,8 +317,6 @@ class Handler(BaseHTTPRequestHandler):
                 resp = battle_data.build_s2c_pick_duplicate_reward(frame.payload)
             elif frame.opcode == 915:  # C2S_GETSKILLPOINT
                 resp = battle_data.build_s2c_get_skill_point()
-            elif frame.opcode == codec.OP_C2S_GETGUILDDUPINFO:
-                resp = codec.encode_s2c_get_guild_dup_info()
             elif frame.opcode == codec.OP_C2S_GETCARDBAG:
                 payload = battle_data.build_card_bag_payload_v2()
                 resp = codec.Frame(opcode=codec.OP_S2C_GETCARDBAG, payload=payload).pack()
@@ -314,8 +371,6 @@ class Handler(BaseHTTPRequestHandler):
                 resp = battle_data.build_s2c_req_pay_order_id(frame.payload)
             elif frame.opcode == 577:  # C2S_REQQUERYORDERID
                 resp = battle_data.build_s2c_req_query_order_id(frame.payload)
-            elif frame.opcode == codec.OP_C2S_GETCOURAGESHOPINFO:
-                resp = codec.encode_s2c_get_courage_shop_info()
             elif frame.opcode == 1061:  # C2S_QUERYTXBALANCE
                 resp = battle_data.build_s2c_query_tx_balance(frame.payload)
             elif frame.opcode == 1081:  # C2S_GETACTIVITYDATA
@@ -359,41 +414,6 @@ class Handler(BaseHTTPRequestHandler):
                 resp = huodong_data.build_s2c_user_roulette_state(frame.payload)
             elif frame.opcode == 4710:  # C2S_GETNEWUSERROULETTE
                 resp = huodong_data.build_s2c_get_new_user_roulette(frame.payload)
-            elif frame.opcode == 4150:  # C2S_VIPSHOPDATAREP
-                st = battle_data.PROGRESS_STATE
-                bought = st.get('vipShopBought', {})
-                payload = fastbuf_auto.encode_class('S2C_VipShopDataRep', {
-                    'result': 0,
-                    'data': {
-                        'items': [
-                            {'item_entry': idx, 'item_buy_count': int(bought.get(str(idx), 0))}
-                            for idx in range(18)
-                        ]
-                    },
-                })
-                resp = codec.Frame(opcode=4151, payload=payload).pack()
-            elif frame.opcode == 4152:  # C2S_VIPSHOPBUY
-                r_vip = codec.FastBufReader(frame.payload)
-                r_vip.i64(); r_vip.i32(); r_vip.i32()
-                entry = r_vip.i32()
-                st = battle_data.PROGRESS_STATE
-                bought = st.setdefault('vipShopBought', {})
-                bought[str(entry)] = int(bought.get(str(entry), 0)) + 1
-                battle_data.save_progress(st)
-                payload = fastbuf_auto.encode_class('S2C_VipShopBuy', {
-                    'result': 0,
-                    'entry': entry,
-                    'items': {'items': []},
-                    'gold': int(st.get('gold', 100000)),
-                    'stone': int(st.get('stone', 10000)),
-                    'data': {
-                        'items': [
-                            {'item_entry': idx, 'item_buy_count': int(bought.get(str(idx), 0))}
-                            for idx in range(18)
-                        ]
-                    },
-                })
-                resp = codec.Frame(opcode=4153, payload=payload).pack()
             elif frame.opcode == 1593:  # C2S_SYNCCHANGEDATA
                 st = battle_data.PROGRESS_STATE
                 payload = fastbuf_auto.encode_class('S2C_SyncChangeData', {
@@ -486,6 +506,12 @@ class Handler(BaseHTTPRequestHandler):
                 resp = activity_data.build_s2c_get_one_war_order_reward(frame.payload)
             elif frame.opcode == 4706:  # C2S_GETALLWARORDERREWARDS
                 resp = activity_data.build_s2c_get_all_war_order_rewards()
+            elif frame.opcode == 1800:  # C2S_CAN_PAY_FLAG
+                resp = battle_data.build_s2c_can_pay_flag()
+            elif frame.opcode == 4664:  # C2S_GETBUYGOODSLIST
+                resp = battle_data.build_s2c_get_buy_goods_list()
+            elif frame.opcode == 4754:  # C2S_GETCONTINUECHARGESTATE
+                resp = activity_data.build_s2c_get_continue_charge_state(frame.payload)
             elif frame.opcode == 4756:  # C2S_GETCONTINUECHARGEREWARDS
                 resp = activity_data.build_s2c_get_continue_charge_rewards(frame.payload)
             elif frame.opcode == 4886:  # C2S_LOCOJOYACTIVITYINFO
@@ -494,6 +520,28 @@ class Handler(BaseHTTPRequestHandler):
                 resp = home_resp
             elif (profile_resp := user_profile_data.handle_user_profile_packet(frame.opcode, frame.payload)) is not None:
                 resp = profile_resp
+            elif (quest_resp := quest_data.handle_quest_opcode(frame.opcode, frame.payload)) is not None:
+                resp = quest_resp
+            elif (social_resp := social_data.handle_social_opcode(frame.opcode, frame.payload)) is not None:
+                resp = social_resp
+            elif (guild_resp := guild_data.handle_guild_opcode(frame.opcode, frame.payload)) is not None:
+                resp = guild_resp
+            elif (formation_resp := formation_data.handle_formation_opcode(frame.opcode, frame.payload)) is not None:
+                resp = formation_resp
+            elif (nurture_resp := nurture_data.handle_nurture_opcode(frame.opcode, frame.payload)) is not None:
+                resp = nurture_resp
+            elif (pve_extra_resp := pve_extra_data.handle_pve_extra_opcode(frame.opcode, frame.payload)) is not None:
+                resp = pve_extra_resp
+            elif (tower_resp := tower_beach_data.handle_tower_beach_opcode(frame.opcode, frame.payload)) is not None:
+                resp = tower_resp
+            elif (pvp_resp := pvp_data.handle_pvp_opcode(frame.opcode, frame.payload)) is not None:
+                resp = pvp_resp
+            elif (flame_resp := flame_battle_data.handle_flame_battle_opcode(frame.opcode, frame.payload)) is not None:
+                resp = flame_resp
+            elif (misc_resp := misc_play_data.handle_misc_play_opcode(frame.opcode, frame.payload)) is not None:
+                resp = misc_resp
+            elif (shop_resp := shop_data.handle_shop_opcode(frame.opcode, frame.payload)) is not None:
+                resp = shop_resp
             else:
                 resp = fastbuf_auto.encode_auto_response(frame.opcode)
                 if resp is not None:

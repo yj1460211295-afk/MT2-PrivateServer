@@ -1,4 +1,4 @@
-# 状态（2026-12-09）
+# 状态（2026-12-10）
 
 工程定位：原客户端 + 自建服务端。单机 Unity 线不在本工程，见 `D:\MT2\singleplayer`。
 
@@ -15,13 +15,33 @@
   - 酒馆权重抽奖十连抽与重复英雄转碎片（`C2S_DrawLotteryCard`）
   - 背包物品展示/使用/出售（`873`/`881`/`883`）、碎片合成英雄（`897`）、英雄升星（`25`）
   - 充值直通回调（`tools/patch_auto_pay.py` 绕过失效官方支付 SDK）与下单/查单发钻（`569`/`577`）
+- [x] **阶段 5（全外围系统、直购公共化与真机联合调试，2026-12-10）**：
+  - **统一点击直购公共化**：`server/pay_common.py` 收口全部直购/充值回调与多模块注册表，客户端 `tools/patch_auto_pay.py` 回传 `1 <productId>|<createTime>` 绕过 `settledOrders` 固定常量拦截；覆盖基础档位、7 类福利直购、战令、节日礼包、限时弹窗礼包、连充（`1800/4664/4754`）。
+  - **福利与活动**：修正 `4880/4881` 两段式核销与 `OpResult_Err=5` 错误码、修正 `4883` 剩余可购次数语义；修正聚宝盆 `stone_gain=-1` 信息态与 10 档收口；修正节日商人剩余可购次数、单日/累计充值消费金额；修正嘉年华/积分/幸运转盘与老虎机概率权重、扣费与次数上限。
+  - **战令系统**：补齐 `4913` 额外/兑换配置（40+6 条）与 `4679` `extraRewards` 解决面板崩溃无反应；修正 `4677` 分钟单位与剩余购买次数、`payState=1` 购买解锁、`4688` 买等级与 `4704/4706` 一键领奖。
+  - **商店与公会**：新增 `server/shop_data.py` 实现杂货铺（`1351`）、勇气商店（`307`）、神秘商店（`1363`）与 VIP 专属商店（`4150`）；修复公会商店/奖章商店 `ItemProperty.type=22` 与 `guildcoin_shop_config` 编号，移除 `1573/307` 旧桩遮蔽。
+  - **副本、扫荡与养成**：战斗英雄补齐 `energyMod=10000` / `energyRecover=50` 恢复怒气产生；精英副本大囧龟按 `trench_elite_config` 恢复每日 3 次上限并分离普通/精英进度；普通/精英扫荡 `889->896` 接入真实掉落池与扫荡券 `936`；新增 `server/flame_battle_data.py` 完整实现冰封王座（`1105~1156`、`1601`、`2308`）与 `dupType=17` 隔离；同步 `User.exp_pool` / `exp_pool_limit` 与 `881` 经验药水使用；修正每日任务 `parameter` / `parameter2` 进度方向与 `305` 体力购买动态阶梯价。
+  - **路由防呆与离线资源归档**：新增 `server/tests/test_route_coverage.py`（AST 扫描防止悬空 handler 与遗漏路由）；将外部配置表、热更缓存与逆向符号压缩归档至 `assets_archive/`（跨机拉取后直接解压即可运行）。
 - [x] 客户端可重打包：`dist/MT2_2.10.1_crack.apk`（v1+v2+v3 已签名，`tools/build_crack.ps1` 可复现）
-- [x] 服务端单元测试与自检：`python -m unittest discover -s server\tests`（17 tests OK）与 `--selftest` 通过
+- [x] 服务端单元测试与自检：`python -m unittest discover -s server\tests`（184 tests OK）与 `--selftest` 通过
+
+## 跨机资源恢复（`assets_archive/`）
+
+换电脑拉取仓库后，按需解压归档包即可补齐外部开发数据与资源：
+
+```powershell
+# 1) 还原 il2cpp 逆向符号 (dump.cs + DummyDll) 到本仓 il2cpp/
+tar -xzf assets_archive/il2cpp.tar.gz -C .
+
+# 2) 还原 706 张配置表与 292 个热更资源包到外部目录 D:\MT2\downloaded-resources\
+New-Item -ItemType Directory -Force -Path D:\MT2\downloaded-resources\files | Out-Null
+tar -xzf assets_archive/extracted-config-tables.tar.gz -C D:\MT2\downloaded-resources
+tar -xzf assets_archive/LocalCache.tar.gz -C D:\MT2\downloaded-resources\files
+```
 
 ## 下一步
 
-1. 阶段 5：完善好友/竞技场/公会/邮件等外围模块应答，补齐离线资源镜像（`tools/fetch_assets.py`）
-2. 阶段 6：服务端打包 arm64 / Termux，客户端指向 `127.0.0.1` 单机随身运行
+1. 阶段 6：服务端打包 arm64 / Termux，客户端指向 `127.0.0.1` 单机随身运行
 
 ## 已知事实（勿重复验证）
 

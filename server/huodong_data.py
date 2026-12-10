@@ -284,17 +284,55 @@ def _build_sub_reward_cfg(
     }
 
 
-def _build_sub_rewards_for_activity(act_entry: int, act_type: int, sub_ids: List[int]) -> Tuple[List[Dict[str, Any]], int]:
-    """根据活动类型与 sub_activity 列表构造 subActRewards 与活动主进度 parameter。"""
+def _today_str() -> str:
+    return time.strftime('%Y-%m-%d')
+
+
+def _get_daily_recharge_yuan(st: Dict[str, Any]) -> int:
+    """获取今日累计充值金额（元）；跨天自动归零。"""
+    today = _today_str()
+    if st.get('dailyRechargeDate') == today:
+        return int(st.get('dailyRechargeYuan', 0))
+    total = 0
+    # 兼容仅有 rechargeHistory 而无 dailyRechargeYuan 的存档
+    for rec in st.get('rechargeHistory', []):
+        ts = int(rec.get('time', 0))
+        if ts > 0 and time.strftime('%Y-%m-%d', time.localtime(ts)) == today:
+            total += int(rec.get('yuan', 0))
+    return total
+
+
+def _get_daily_stone_consumed(st: Dict[str, Any]) -> int:
+    if st.get('dailyStoneConsumedDate') == _today_str():
+        return int(st.get('dailyStoneConsumed', 0))
+    return 0
+
+
+def _record_stone_consumed(st: Dict[str, Any], amount: int) -> None:
+    if amount <= 0:
+        return
+    st['totalStoneConsumed'] = int(st.get('totalStoneConsumed', 0)) + amount
+    today = _today_str()
+    if st.get('dailyStoneConsumedDate') != today:
+        st['dailyStoneConsumedDate'] = today
+        st['dailyStoneConsumed'] = amount
+    else:
+        st['dailyStoneConsumed'] = int(st.get('dailyStoneConsumed', 0)) + amount
+
+
+def _build_sub_rewards_for_activity(act_entry: int, act_type: int, sub_ids: List[int]) -> Tuple[List[Dict[str, Any]], int, int]:
+    """根据活动类型与 sub_activity 列表构造 subActRewards 与 (parameter, dayParameter)。"""
     st = battle_data.PROGRESS_STATE
     claimed = st.get('txActClaimed', {})
     subs: List[Dict[str, Any]] = []
     main_param = 0
+    day_param = max(1, int(st.get('sevenDayLoginDays', 1)))
 
     if act_type == 0:  # 累计登录
         login_tbl = _read_tsv_dict('tencent_login_config.tsv.bytes')
         days = max(1, int(st.get('sevenDayLoginDays', 1)))
         main_param = days
+        day_param = days
         for sid in sub_ids:
             row = login_tbl.get(sid)
             if not row:
@@ -309,18 +347,26 @@ def _build_sub_rewards_for_activity(act_entry: int, act_type: int, sub_ids: List
     elif act_type in (3, 9):  # 充值 / 消耗
         cc_tbl = _read_tsv_dict('tencent_charge_consume_config.tsv.bytes')
         total_yuan = int(st.get('totalRechargeYuan', 0))
+        daily_yuan = _get_daily_recharge_yuan(st)
         stone_consumed = int(st.get('totalStoneConsumed', 0))
+        daily_stone = _get_daily_stone_consumed(st)
         main_param = total_yuan if act_type == 3 else stone_consumed
+        day_param = daily_yuan if act_type == 3 else daily_stone
         for sid in sub_ids:
             row = cc_tbl.get(sid)
             if not row:
                 continue
+            counting_type = _to_int(_get_col(row, 15), 4)
             req_val = max(1, _to_int(_get_col(row, 16), 1))
             schema_id = _to_int(_get_col(row, 20), sid)
             name, desc, tips = _get_schema_meta(schema_id, f'达标{req_val}')
             is_claimed = bool(claimed.get(f'{act_entry}_{sid}'))
-            # 消耗活动若未记录消耗，也允许达标或以当前累计判定
-            reached = (total_yuan >= req_val) if act_type == 3 else (stone_consumed >= req_val or act_entry == 4114)
+            if act_type == 3:
+                cur_val = daily_yuan if counting_type == 1 else total_yuan
+                reached = cur_val >= req_val
+            else:
+                cur_val = daily_stone if counting_type == 1 else stone_consumed
+                reached = cur_val >= req_val or act_entry == 4114
             flag = FLAG_HAVE_DRAW if is_claimed else (FLAG_CAN_DRAW if reached else FLAG_NOT_FINISH)
             subs.append(_build_sub_reward_cfg(sid, act_type, name, desc, tips, flag, param1=req_val))
 
@@ -331,7 +377,7 @@ def _build_sub_rewards_for_activity(act_entry: int, act_type: int, sub_ids: List
             if not row:
                 continue
             param1 = _to_int(_get_col(row, 15), 1)
-            schema_id = _to_int(_get_col(row, 18), sid) if len(row) > 18 else sid
+            schema_id = _to_int(_get_col(row, 19), sid) if len(row) > 19 else sid
             name, desc, tips = _get_schema_meta(schema_id, f'培养目标{sid}')
             is_claimed = bool(claimed.get(f'{act_entry}_{sid}'))
             flag = FLAG_HAVE_DRAW if is_claimed else FLAG_CAN_DRAW
@@ -382,24 +428,27 @@ def _build_sub_rewards_for_activity(act_entry: int, act_type: int, sub_ids: List
             name, desc, tips = _get_schema_meta(schema_id, f'兑换{sid}')
             subs.append(_build_sub_reward_cfg(
                 sid, act_type, name, desc, tips, flag,
-                can_draw_count=max(1, remain), remain_num=max(1, remain),
+                can_draw_count=max(0, remain), remain_num=max(0, remain),
                 exchange_needs=needs,
             ))
 
-    elif act_type == 23:  # 全服/体力购买类活动
+    elif act_type == 23:  # 全服/体力购买/冲级类活动
         all_tbl = _read_tsv_dict('tencent_allserver_active_config.tsv.bytes')
+        lv = int(st.get('level', 1))
         for sid in sub_ids:
             row = all_tbl.get(sid)
             if not row:
                 continue
+            cond_type = _to_int(_get_col(row, 1), 0)
             param1 = max(1, _to_int(_get_col(row, 4), 1))
-            schema_id = _to_int(_get_col(row, 23), sid) if len(row) > 23 else sid
+            schema_id = _to_int(_get_col(row, 22), sid) if len(row) > 22 else sid
             name, desc, tips = _get_schema_meta(schema_id, f'目标{param1}')
             is_claimed = bool(claimed.get(f'{act_entry}_{sid}'))
-            flag = FLAG_HAVE_DRAW if is_claimed else FLAG_CAN_DRAW
+            reached = (lv >= param1) if cond_type == 1 else True
+            flag = FLAG_HAVE_DRAW if is_claimed else (FLAG_CAN_DRAW if reached else FLAG_NOT_FINISH)
             subs.append(_build_sub_reward_cfg(sid, act_type, name, desc, tips, flag, param1=param1))
 
-    return subs, main_param
+    return subs, main_param, day_param
 
 
 def _get_owned_count(affix_type: int, item_id: int, st: Dict[str, Any], items_bag: Dict[str, Any]) -> int:
@@ -415,7 +464,12 @@ def _get_owned_count(affix_type: int, item_id: int, st: Dict[str, Any], items_ba
 
 
 def _build_commodity(cid: int) -> Optional[Dict[str, Any]]:
-    """根据 tencent_store_config.tsv.bytes 构造 TencentStoreCommodity。"""
+    """根据 tencent_store_config.tsv.bytes 构造 TencentStoreCommodity。
+
+    注意：客户端 Act_Pres_Reward::ChickNum / SetPresentBuyStateInfo 将
+    purchaseCountOfDay / purchaseCount / serverPurCntOfDay / serverPurCnt
+    视为「剩余可购买次数」（-1 表示不限购，0 表示已售罄/已达上限）。
+    """
     store_tbl = _read_tsv_dict('tencent_store_config.tsv.bytes')
     row = store_tbl.get(cid)
     if not row:
@@ -425,16 +479,23 @@ def _build_commodity(cid: int) -> Optional[Dict[str, Any]]:
     price_str = _get_col(row, 2, '0')
     cost_stone = max(0, _to_int(price_str.split('|')[0], 0))
     old_stone = max(cost_stone, _to_int(_get_col(row, 3), cost_stone))
-    day_limit = _to_int(_get_col(row, 18), 1)
-    total_limit = _to_int(_get_col(row, 19), 1)
+    day_limit = _to_int(_get_col(row, 18), -1)
+    total_limit = _to_int(_get_col(row, 19), -1)
+    srv_total_limit = _to_int(_get_col(row, 20), -1)
+    srv_day_limit = _to_int(_get_col(row, 21), -1)
     schema_id = _to_int(_get_col(row, 22), cid)
 
     bought_map = battle_data.PROGRESS_STATE.get('txStoreBought', {})
     rec = bought_map.get(str(cid), {})
     bought_total = int(rec.get('total', 0))
-    bought_day = int(rec.get('day', 0))
+    bought_day = int(rec.get('day', 0)) if rec.get('dayDate', _today_str()) == _today_str() else 0
 
-    sold_out = (total_limit > 0 and bought_total >= total_limit) or (day_limit > 0 and bought_day >= day_limit)
+    remain_day = max(0, day_limit - bought_day) if day_limit > 0 else -1
+    remain_total = max(0, total_limit - bought_total) if total_limit > 0 else -1
+    remain_srv_day = srv_day_limit if srv_day_limit > 0 else -1
+    remain_srv_total = srv_total_limit if srv_total_limit > 0 else -1
+
+    sold_out = (total_limit > 0 and remain_total <= 0) or (day_limit > 0 and remain_day <= 0)
     flag = FLAG_HAVE_DRAW if sold_out else FLAG_CAN_DRAW
     name, desc, tips = _get_schema_meta(schema_id, f'特卖礼包{cid}')
 
@@ -444,10 +505,10 @@ def _build_commodity(cid: int) -> Optional[Dict[str, Any]]:
         'costStone': cost_stone,
         'costGold': cost_gold,
         'oldStonePrice': old_stone,
-        'purchaseCountOfDay': bought_day,
-        'purchaseCount': bought_total,
-        'serverPurCntOfDay': 0,
-        'serverPurCnt': 0,
+        'purchaseCountOfDay': remain_day,
+        'purchaseCount': remain_total,
+        'serverPurCntOfDay': remain_srv_day,
+        'serverPurCnt': remain_srv_total,
         'name': name,
         'describe': desc,
         'tips_describe': tips,
@@ -460,9 +521,9 @@ def _build_commodity(cid: int) -> Optional[Dict[str, Any]]:
     }
 
 
-def _build_roulette_cfgs(act_type: int, sub_ids: List[int]) -> List[Dict[str, Any]]:
-    """为转盘活动（type=20/24/27/33）构造 TcActRoulette 展示列表。"""
-    cfgs: List[Dict[str, Any]] = []
+def _get_roulette_slots_with_weights(act_type: int, sub_ids: List[int]) -> List[Tuple[Dict[str, Any], int]]:
+    """返回转盘活动（type=20/24/27/33）的 (TcActRoulette, weight) 列表。"""
+    slots: List[Tuple[Dict[str, Any], int]] = []
     if act_type == 33:
         gift_tbl = _read_tsv_dict('tencent_rotate_gift_config.tsv.bytes')
         gid = sub_ids[0] if sub_ids else 0
@@ -471,11 +532,12 @@ def _build_roulette_cfgs(act_type: int, sub_ids: List[int]) -> List[Dict[str, An
             for idx in range(2, min(len(row), 14)):
                 parts = row[idx].split('|')
                 if len(parts) >= 3:
-                    cfgs.append({
+                    weight = max(1, _to_int(parts[3], 100) if len(parts) >= 4 else 100)
+                    slots.append(({
                         'affixType': _to_int(parts[0], 14),
                         'parameter1': _to_int(parts[1], -1),
                         'parameter2': _to_int(parts[2], 1),
-                    })
+                    }, weight))
     else:
         roul_tbl = _read_tsv_dict('tencent_roulette_config.tsv.bytes')
         rid = sub_ids[0] if sub_ids else 0
@@ -486,17 +548,42 @@ def _build_roulette_cfgs(act_type: int, sub_ids: List[int]) -> List[Dict[str, An
                 sub_rids = _split_pipe_ints(_get_col(rel, 1))
                 if sub_rids:
                     rid = sub_rids[0]
+        elif act_type in (20, 24):
+            rel_tbl = _read_tsv_dict('tencent_roulette_rel_config.tsv.bytes')
+            rel = rel_tbl.get(rid)
+            if rel:
+                sub_rids = _split_pipe_ints(_get_col(rel, 1))
+                if sub_rids:
+                    rid = sub_rids[0]
         row = roul_tbl.get(rid) or roul_tbl.get(0)
         if row:
             for slot in range(8):
                 base = 1 + slot * 4
                 if base + 2 < len(row):
-                    cfgs.append({
+                    weight = max(0, _to_int(row[base + 3], 100) if base + 3 < len(row) else 100)
+                    slots.append(({
                         'affixType': _to_int(row[base], 14),
                         'parameter1': _to_int(row[base + 1], -1),
                         'parameter2': _to_int(row[base + 2], 1),
-                    })
-    return cfgs
+                    }, weight))
+    return slots
+
+
+def _build_roulette_cfgs(act_type: int, sub_ids: List[int]) -> List[Dict[str, Any]]:
+    """为转盘活动（type=20/24/27/33）构造 TcActRoulette 展示列表。"""
+    return [cfg for cfg, _w in _get_roulette_slots_with_weights(act_type, sub_ids)]
+
+
+def _pick_weighted_roulette_slot(act_type: int, sub_ids: List[int]) -> Dict[str, Any]:
+    """按配置表权重随机抽取一个转盘格子。"""
+    slots = _get_roulette_slots_with_weights(act_type, sub_ids)
+    if not slots:
+        return {'affixType': 3, 'parameter1': -1, 'parameter2': 100000}
+    cfgs = [c for c, _w in slots]
+    weights = [w if w > 0 else 1 for _c, w in slots]
+    if sum(w for _c, w in slots) > 0:
+        weights = [max(0, w) for _c, w in slots]
+    return random.choices(cfgs, weights=weights, k=1)[0]
 
 
 def _make_tx_activity_from_row(row: List[str]) -> Dict[str, Any]:
@@ -526,6 +613,7 @@ def _make_tx_activity_from_row(row: List[str]) -> Dict[str, Any]:
     commodies: List[Dict[str, Any]] = []
     roulette_cfgs: List[Dict[str, Any]] = []
     main_param = 0
+    day_param = max(1, int(battle_data.PROGRESS_STATE.get('sevenDayLoginDays', 1)))
 
     if act_type == 4:
         for cid in sub_ids:
@@ -535,7 +623,7 @@ def _make_tx_activity_from_row(row: List[str]) -> Dict[str, Any]:
     elif act_type in (20, 24, 27, 33):
         roulette_cfgs = _build_roulette_cfgs(act_type, sub_ids)
     else:
-        sub_rewards, main_param = _build_sub_rewards_for_activity(entry, act_type, sub_ids)
+        sub_rewards, main_param, day_param = _build_sub_rewards_for_activity(entry, act_type, sub_ids)
 
     now = int(time.time())
     return {
@@ -553,7 +641,7 @@ def _make_tx_activity_from_row(row: List[str]) -> Dict[str, Any]:
         'activity_describe': describes or [brief],
         'sort_priority': sort_priority,
         'is_new': is_new,
-        'dayParameter': max(1, int(battle_data.PROGRESS_STATE.get('sevenDayLoginDays', 1))),
+        'dayParameter': day_param,
         'parameter': main_param,
         'subActRewards': sub_rewards,
         'commodies': commodies,
@@ -664,15 +752,34 @@ def build_s2c_draw_activity_prize(payload: bytes) -> bytes:
             schema_id = _to_int(_get_col(row, 20), sub_entry)
     elif act_type == 1:
         row = _read_tsv_dict('tencent_condition_reward_config.tsv.bytes').get(sub_entry)
-        if row and len(row) > 18:
-            schema_id = _to_int(_get_col(row, 18), sub_entry)
+        if row and len(row) > 19:
+            schema_id = _to_int(_get_col(row, 19), sub_entry)
     elif act_type == 23:
         row = _read_tsv_dict('tencent_allserver_active_config.tsv.bytes').get(sub_entry)
-        if row and len(row) > 23:
-            schema_id = _to_int(_get_col(row, 23), sub_entry)
+        if row and len(row) > 22:
+            schema_id = _to_int(_get_col(row, 22), sub_entry)
 
     st = battle_data.PROGRESS_STATE
     claimed = st.setdefault('txActClaimed', {})
+    if claimed.get(f'{act_entry}_{sub_entry}'):
+        out = fastbuf_auto.encode_class('S2C_DrawActivityPrize', {
+            'result': 1,
+            'activity_type': act_type,
+            'activity_entry': act_entry,
+            'subEntry': sub_entry,
+            'phyForce': int(st.get('phyForce', 120)),
+            'flag': FLAG_HAVE_DRAW,
+            'rewards': [],
+            'final_rewards': _to_final_reward({
+                'gold': int(st.get('gold', 100000)),
+                'stone': int(st.get('stone', 10000)),
+                'phyForce': int(st.get('phyForce', 120)),
+                'courage': int(st.get('courage', 0)),
+                'items': [],
+            }),
+            'can_draw_count': 0,
+        })
+        return codec.Frame(opcode=1136, payload=out).pack()
     claimed[f'{act_entry}_{sub_entry}'] = True
 
     rewards = _resolve_schema_rewards(schema_id) or [(3, -1, 50000)]
@@ -706,6 +813,13 @@ def build_s2c_collect_exchange(payload: bytes) -> bytes:
         return codec.Frame(opcode=1556, payload=out).pack()
 
     st = battle_data.PROGRESS_STATE
+    ex_counts = st.setdefault('txExchangeCount', {})
+    prev_used = int(ex_counts.get(f'{act_entry}_{sub_entry}', 0))
+    total_limit = _to_int(_get_col(ex_row, 28), -1)
+    if total_limit > 0 and prev_used + ex_num > total_limit:
+        out = fastbuf_auto.encode_class('S2C_CollectExchange', {'result': 1})
+        return codec.Frame(opcode=1556, payload=out).pack()
+
     items_bag = st.get('items', {})
     needs: List[Tuple[int, int, int, bool]] = []
     for base_idx in (14, 18, 22):
@@ -779,12 +893,19 @@ def build_s2c_tx_buy_store_item(payload: bytes) -> bytes:
 
     cost_gold = max(0, _to_int(_get_col(row, 1), 0)) * count
     cost_stone = max(0, _to_int(_get_col(row, 2, '0').split('|')[0], 0)) * count
+    day_limit = _to_int(_get_col(row, 18), -1)
     total_limit = _to_int(_get_col(row, 19), -1)
 
     st = battle_data.PROGRESS_STATE
     bought_map = st.setdefault('txStoreBought', {})
-    rec = bought_map.setdefault(str(cid), {'total': 0, 'day': 0})
+    rec = bought_map.setdefault(str(cid), {'total': 0, 'day': 0, 'dayDate': _today_str()})
+    if rec.get('dayDate') != _today_str():
+        rec['day'] = 0
+        rec['dayDate'] = _today_str()
     if total_limit > 0 and int(rec.get('total', 0)) + count > total_limit:
+        out = fastbuf_auto.encode_class('S2C_TXBuyStoreItem', {'result': 1})
+        return codec.Frame(opcode=1078, payload=out).pack()
+    if day_limit > 0 and int(rec.get('day', 0)) + count > day_limit:
         out = fastbuf_auto.encode_class('S2C_TXBuyStoreItem', {'result': 1})
         return codec.Frame(opcode=1078, payload=out).pack()
 
@@ -794,6 +915,7 @@ def build_s2c_tx_buy_store_item(payload: bytes) -> bytes:
 
     st['stone'] = int(st.get('stone', 10000)) - cost_stone
     st['gold'] = int(st.get('gold', 100000)) - cost_gold
+    _record_stone_consumed(st, cost_stone)
     rec['total'] = int(rec.get('total', 0)) + count
     rec['day'] = int(rec.get('day', 0)) + count
 
@@ -814,16 +936,21 @@ def build_s2c_tx_buy_store_item(payload: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 # 老虎机 (type=25) / 招财猫 (type=26) / 积分转盘 (type=27) / 嘉年华转盘 (type=33)
 # ---------------------------------------------------------------------------
-def _tiger_lottery_items() -> List[Dict[str, Any]]:
+def _tiger_lottery_items_with_weights() -> List[Tuple[Dict[str, Any], int]]:
     tbl = _read_tsv_dict('tencent_tiger_item_config.tsv.bytes')
-    items: List[Dict[str, Any]] = []
+    items: List[Tuple[Dict[str, Any], int]] = []
     for eid in sorted(tbl.keys())[:9]:
         row = tbl[eid]
         rtype = _to_int(_get_col(row, 1, '14').split('|')[0], 14)
         rentry = _to_int(_get_col(row, 2, '0').split('|')[0], 0)
-        rnum = max(1, _to_int(_get_col(row, 7, '1'), 1))
-        items.append({'type': rtype, 'num': rnum, 'entry': rentry})
+        rnum = max(1, _to_int(_get_col(row, 3, '1').split('|')[0], 1))
+        prob = max(0, _to_int(_get_col(row, 4, '100'), 100))
+        items.append(({'type': rtype, 'num': rnum, 'entry': rentry}, prob))
     return items
+
+
+def _tiger_lottery_items() -> List[Dict[str, Any]]:
+    return [item for item, _p in _tiger_lottery_items_with_weights()]
 
 
 def _ensure_tiger_state(act_entry: int) -> Dict[str, Any]:
@@ -874,6 +1001,20 @@ def build_s2c_change_tiger_active_lottery(payload: bytes) -> bytes:
 
     pool = _tiger_lottery_items()
     tstate = _ensure_tiger_state(act_entry)
+    if int(tstate.get('change_num', 0)) <= 0:
+        act_item = pool[tstate['act_idx'] % len(pool)] if pool else {'type': 14, 'num': 1, 'entry': 3353}
+        out = fastbuf_auto.encode_class('S2C_ChangeTigerActiveLottery', {
+            'result': 1,
+            'activity_entry': act_entry,
+            'stone': int(battle_data.PROGRESS_STATE.get('stone', 10000)),
+            'change_num': 0,
+            'get_num': tstate['get_num'],
+            'ticket_num': tstate['ticket_num'],
+            'actLottery': act_item,
+            'item': {'entry': 0, 'num': 0, 'diff': 0},
+        })
+        return codec.Frame(opcode=4131, payload=out).pack()
+
     tstate['act_idx'] = (int(tstate.get('act_idx', 0)) + 1) % max(1, len(pool))
     tstate['change_num'] = max(0, int(tstate.get('change_num', 5)) - 1)
     act_item = pool[tstate['act_idx']] if pool else {'type': 14, 'num': 1, 'entry': 3353}
@@ -898,14 +1039,36 @@ def build_s2c_gain_tiger_lottery(payload: bytes) -> bytes:
     r.i64(); r.i32(); r.i32()
     act_entry = r.i32()
 
-    pool = _tiger_lottery_items()
+    weighted_pool = _tiger_lottery_items_with_weights()
+    pool = [item for item, _p in weighted_pool]
     tstate = _ensure_tiger_state(act_entry)
-    chosen = pool[tstate['act_idx'] % len(pool)] if pool else {'type': 14, 'num': 3, 'entry': 3353}
-    tstate['get_num'] = max(0, int(tstate.get('get_num', 3)) - 1)
+    if int(tstate.get('get_num', 0)) <= 0:
+        out = fastbuf_auto.encode_class('S2C_GainTigerLottery', {
+            'result': 1,
+            'activity_entry': act_entry,
+            'stone': int(battle_data.PROGRESS_STATE.get('stone', 10000)),
+            'gold': int(battle_data.PROGRESS_STATE.get('gold', 100000)),
+            'lotterys': tstate.get('lotterys', []),
+            'change_num': tstate['change_num'],
+            'ticket_num': tstate['ticket_num'],
+            'get_num': 0,
+            'item': {'entry': 0, 'num': 0, 'diff': 0},
+        })
+        return codec.Frame(opcode=4133, payload=out).pack()
 
+    if weighted_pool:
+        weights = [p if p > 0 else 1 for _item, p in weighted_pool]
+        if sum(p for _item, p in weighted_pool) > 0:
+            weights = [max(0, p) for _item, p in weighted_pool]
+        chosen = random.choices(pool, weights=weights, k=1)[0]
+    else:
+        chosen = {'type': 14, 'num': 3, 'entry': 3353}
+
+    tstate['get_num'] = max(0, int(tstate.get('get_num', 3)) - 1)
     granted = _grant_affix_rewards([(chosen['type'], chosen['entry'], chosen['num'])], save=True)
     lotterys = [chosen, chosen, chosen]
     tstate['lotterys'] = lotterys
+    battle_data.save_progress(battle_data.PROGRESS_STATE)
 
     out = fastbuf_auto.encode_class('S2C_GainTigerLottery', {
         'result': 0,
@@ -923,39 +1086,73 @@ def build_s2c_gain_tiger_lottery(payload: bytes) -> bytes:
 
 
 def build_s2c_cornucopia_gain(payload: bytes) -> bytes:
-    """处理 C2S_CornucopiaGain(4194) 聚宝盆/招财猫。"""
+    """处理 C2S_CornucopiaGain(4194) 聚宝盆/招财猫。
+
+    客户端 FortuneCatPanel.updateAllMessage 约定：
+    - stone_gain < 0 (如 -1) 表示仅查询/刷新面板信息（解锁按钮、刷新 NeedStone/LastStone/MaxStone 与广播列表）；
+    - stone_gain >= 0 表示本次摇奖获得的符石数量，客户端会锁定按钮并播放 3 秒数字滚动动画。
+    """
     r = codec.FastBufReader(payload)
     r.i64(); r.i32(); r.i32()
     bgetinfo = r.bool()
     act_entry = r.i32()
 
     tbl = _read_tsv_dict('tencent_cornucopia_config.tsv.bytes')
+    max_step = max(tbl.keys()) if tbl else -1
     st = battle_data.PROGRESS_STATE
     steps = st.setdefault('txCornucopiaStep', {})
     step = int(steps.get(str(act_entry), 0))
-    row = tbl.get(step) or tbl.get(max(tbl.keys()) if tbl else 0)
+    msgs = st.setdefault('txCornucopiaMsgs', [])
 
-    stone_need = _to_int(_get_col(row, 23), 88) if row else 88
-    gain_range = _get_col(row, 27, '97|101').split('|') if row else ['97', '101']
-    g_min = _to_int(gain_range[0], stone_need)
-    g_max = _to_int(gain_range[-1], g_min)
+    def _row_cost_and_range(row_data: Optional[List[str]]) -> Tuple[int, int, int]:
+        if not row_data:
+            return 0, 0, 0
+        cost = _to_int(_get_col(row_data, 23), 88)
+        rng = _get_col(row_data, 27, '97|101').split('|')
+        r_min = _to_int(rng[0], cost)
+        r_max = _to_int(rng[-1], r_min)
+        return cost, r_min, r_max
 
-    stone_gain = 0
+    row = tbl.get(step) if step <= max_step else None
+    stone_need, g_min, g_max = _row_cost_and_range(row)
+    stone_gain = -1
+
     if not bgetinfo:
-        cur_stone = int(st.get('stone', 10000))
-        if cur_stone < stone_need:
-            out = fastbuf_auto.encode_class('S2C_CornucopiaGain', {'result': 1, 'activity_entry': act_entry})
-            return codec.Frame(opcode=4195, payload=out).pack()
-        stone_gain = random.randint(min(g_min, g_max), max(g_min, g_max))
-        st['stone'] = cur_stone - stone_need + stone_gain
-        steps[str(act_entry)] = min(step + 1, max(tbl.keys()) if tbl else step)
-        battle_data.save_progress(st)
-        next_row = tbl.get(steps[str(act_entry)])
-        if next_row:
-            stone_need = _to_int(_get_col(next_row, 23), stone_need)
-            next_range = _get_col(next_row, 27, str(g_max)).split('|')
-            g_max = _to_int(next_range[-1], g_max)
+        if row is None or stone_need <= 0 or g_max <= 0:
+            stone_need = 0
+            g_max = 0
+        else:
+            cur_stone = int(st.get('stone', 10000))
+            if cur_stone < stone_need:
+                out = fastbuf_auto.encode_class('S2C_CornucopiaGain', {
+                    'result': 1,
+                    'activity_entry': act_entry,
+                    'stone': cur_stone,
+                    'stone_gain': -1,
+                    'stone_need': stone_need,
+                    'stone_max': g_max,
+                    'cornucopiamsgs': list(msgs),
+                    'parm1': step,
+                })
+                return codec.Frame(opcode=4195, payload=out).pack()
 
+            stone_gain = random.randint(min(g_min, g_max), max(g_min, g_max))
+            st['stone'] = cur_stone - stone_need + stone_gain
+            next_step = step + 1
+            steps[str(act_entry)] = next_step
+            msgs.insert(0, {'name': str(st.get('name', '玩家')), 'stone': stone_gain})
+            del msgs[5:]
+            battle_data.save_progress(st)
+
+            next_row = tbl.get(next_step) if next_step <= max_step else None
+            stone_need, _, g_max = _row_cost_and_range(next_row)
+
+    display_msgs = list(msgs)
+    if not display_msgs and g_max > 0:
+        display_msgs = [{'name': str(st.get('name', '玩家')), 'stone': g_max}]
+
+    cur_step = int(steps.get(str(act_entry), 0))
+    parm1 = 0 if g_max <= 0 else cur_step
     out = fastbuf_auto.encode_class('S2C_CornucopiaGain', {
         'result': 0,
         'activity_entry': act_entry,
@@ -963,8 +1160,8 @@ def build_s2c_cornucopia_gain(payload: bytes) -> bytes:
         'stone_gain': stone_gain,
         'stone_need': stone_need,
         'stone_max': g_max,
-        'cornucopiamsgs': [{'name': str(st.get('name', '玩家')), 'stone': stone_gain or g_max}],
-        'parm1': steps.get(str(act_entry), 0),
+        'cornucopiamsgs': display_msgs,
+        'parm1': parm1,
     })
     return codec.Frame(opcode=4195, payload=out).pack()
 
@@ -979,7 +1176,7 @@ def build_s2c_tc_act_roulette(payload: bytes) -> bytes:
     act_type = _to_int(_get_col(act_row, 4), 20) if act_row else 20
     sub_ids = _split_pipe_ints(_get_col(act_row, 18)) if act_row else []
     cfgs = _build_roulette_cfgs(act_type, sub_ids)
-    chosen = cfgs[0] if cfgs else {'affixType': 3, 'parameter1': -1, 'parameter2': 100000}
+    chosen = _pick_weighted_roulette_slot(act_type, sub_ids)
 
     granted = _grant_affix_rewards([(chosen['affixType'], chosen['parameter1'], chosen['parameter2'])], save=True)
     out = fastbuf_auto.encode_class('S2C_TcActRoulette', {
@@ -996,7 +1193,11 @@ def build_s2c_tc_act_roulette(payload: bytes) -> bytes:
     return codec.Frame(opcode=2321, payload=out).pack()
 
 
-def _score_roulette_boxes(rel_row: Optional[List[str]], claimed_scores: List[int]) -> List[Dict[str, Any]]:
+def _score_roulette_boxes(
+    rel_row: Optional[List[str]],
+    claimed_scores: List[int],
+    cur_score: int = 0,
+) -> List[Dict[str, Any]]:
     boxes: List[Dict[str, Any]] = []
     if not rel_row:
         return boxes
@@ -1007,13 +1208,29 @@ def _score_roulette_boxes(rel_row: Optional[List[str]], claimed_scores: List[int
             rid = _to_int(parts[0], 0)
             score = _to_int(parts[1], 10)
             _name, _desc, tips = _get_schema_meta(rid)
+            if score in claimed_scores:
+                state = FLAG_HAVE_DRAW
+            elif cur_score >= score:
+                state = FLAG_CAN_DRAW
+            else:
+                state = FLAG_NOT_FINISH
             boxes.append({
                 'score': score,
                 'reward_entry': rid,
-                'reward_state': FLAG_HAVE_DRAW if score in claimed_scores else FLAG_CAN_DRAW,
+                'reward_state': state,
                 'tips_describe': tips,
             })
     return boxes
+
+
+def _score_roulette_cost(rel_row: Optional[List[str]]) -> Tuple[int, int, int]:
+    """解析 tencent_score_roul_rel_config 每次转动消耗: (ticket_type, ticket_entry, ticket_count)。"""
+    if not rel_row:
+        return 4, -1, 399
+    t_type = _to_int(_get_col(rel_row, 8, '4').split('|')[0], 4)
+    t_entry = _to_int(_get_col(rel_row, 9, '-1').split('|')[0], -1)
+    t_cnt = max(0, _to_int(_get_col(rel_row, 10, '399').split('|')[0], 399))
+    return t_type, t_entry, t_cnt
 
 
 def build_s2c_tc_act_score_roulette_get(payload: bytes) -> bytes:
@@ -1031,18 +1248,20 @@ def build_s2c_tc_act_score_roulette_get(payload: bytes) -> bytes:
     sr = st.get('txScoreRoulette', {}).get(str(act_entry), {})
     cur_score = int(sr.get('score', 0))
     claimed_scores = sr.get('claimed', [])
+    day_draws = int(sr.get('dayDraws', 0)) if sr.get('dayDate', _today_str()) == _today_str() else 0
+    remain_day = max(0, 10 - day_draws)
     user_score = {'name': str(st.get('name', 'mt2crack1')), 'score': cur_score, 'order': 1}
 
     out = fastbuf_auto.encode_class('S2C_TcActScoreRouletteGet', {
         'result': 0,
         'stone': int(st.get('stone', 10000)),
-        'remainDayNum': 10,
+        'remainDayNum': remain_day,
         'disCriteNum': 0,
         'activityType': 27,
         'roulette_cfgs': _build_roulette_cfgs(27, sub_ids),
         'userscorearr': [user_score],
         'userScore': user_score,
-        'score_items': _score_roulette_boxes(rel_row, claimed_scores),
+        'score_items': _score_roulette_boxes(rel_row, claimed_scores, cur_score),
         'perscore': perscore,
     })
     return codec.Frame(opcode=4357, payload=out).pack()
@@ -1058,14 +1277,62 @@ def build_s2c_tc_act_score_roulette(payload: bytes) -> bytes:
     sub_ids = _split_pipe_ints(_get_col(act_row, 18)) if act_row else []
     rel_row = _read_tsv_dict('tencent_score_roul_rel_config.tsv.bytes').get(sub_ids[0] if sub_ids else 0)
     perscore = _to_int(_get_col(rel_row, 7), 5) if rel_row else 5
+    cost_type, cost_entry, cost_cnt = _score_roulette_cost(rel_row)
 
     cfgs = _build_roulette_cfgs(27, sub_ids)
-    chosen = cfgs[0] if cfgs else {'affixType': 3, 'parameter1': -1, 'parameter2': 100000}
-
     st = battle_data.PROGRESS_STATE
     sr_all = st.setdefault('txScoreRoulette', {})
-    sr = sr_all.setdefault(str(act_entry), {'score': 0, 'claimed': []})
-    sr['score'] = int(sr.get('score', 0)) + perscore
+    sr = sr_all.setdefault(str(act_entry), {'score': 0, 'claimed': [], 'dayDraws': 0, 'dayDate': _today_str()})
+    if sr.get('dayDate') != _today_str():
+        sr['dayDraws'] = 0
+        sr['dayDate'] = _today_str()
+
+    cur_stone = int(st.get('stone', 10000))
+    cur_score = int(sr.get('score', 0))
+    user_score = {'name': str(st.get('name', 'mt2crack1')), 'score': cur_score, 'order': 1}
+    remain_day = max(0, 10 - int(sr.get('dayDraws', 0)))
+
+    # 校验并扣除消耗（通常为 4|-1|399 即 399 符石）
+    ticket_info = {'entry': 0, 'num': 0, 'diff': 0}
+    if cost_cnt > 0:
+        if cost_type in (4, 7, 8):
+            if cur_stone < cost_cnt:
+                out = fastbuf_auto.encode_class('S2C_TcActScoreRoulette', {
+                    'result': 1,
+                    'rewardTcActRou': cfgs[0] if cfgs else {'affixType': 3, 'parameter1': -1, 'parameter2': 0},
+                    'stone': cur_stone,
+                    'remainDayNum': remain_day,
+                    'activityType': 27,
+                    'roulette_cfgs': cfgs,
+                    'userscorearr': [user_score],
+                    'userScore': user_score,
+                    'score_items': _score_roulette_boxes(rel_row, sr.get('claimed', []), cur_score),
+                })
+                return codec.Frame(opcode=4359, payload=out).pack()
+            st['stone'] = cur_stone - cost_cnt
+            _record_stone_consumed(st, cost_cnt)
+        elif cost_entry > 0:
+            owned = int(st.get('items', {}).get(str(cost_entry), 0))
+            if owned < cost_cnt:
+                out = fastbuf_auto.encode_class('S2C_TcActScoreRoulette', {
+                    'result': 1,
+                    'rewardTcActRou': cfgs[0] if cfgs else {'affixType': 3, 'parameter1': -1, 'parameter2': 0},
+                    'stone': cur_stone,
+                    'remainDayNum': remain_day,
+                    'activityType': 27,
+                    'roulette_cfgs': cfgs,
+                    'userscorearr': [user_score],
+                    'userScore': user_score,
+                    'score_items': _score_roulette_boxes(rel_row, sr.get('claimed', []), cur_score),
+                })
+                return codec.Frame(opcode=4359, payload=out).pack()
+            new_num = battle_data.add_item(cost_entry, -cost_cnt, save=False)
+            ticket_info = {'entry': cost_entry, 'num': new_num, 'diff': -cost_cnt}
+
+    chosen = _pick_weighted_roulette_slot(27, sub_ids)
+    sr['score'] = cur_score + perscore
+    sr['dayDraws'] = int(sr.get('dayDraws', 0)) + 1
+    remain_day = max(0, 10 - sr['dayDraws'])
 
     granted = _grant_affix_rewards([(chosen['affixType'], chosen['parameter1'], chosen['parameter2'])], save=True)
     user_score = {'name': str(st.get('name', 'mt2crack1')), 'score': sr['score'], 'order': 1}
@@ -1074,26 +1341,31 @@ def build_s2c_tc_act_score_roulette(payload: bytes) -> bytes:
         'result': 0,
         'rewardTcActRou': chosen,
         'rewards': _to_universial_reward(granted),
-        'ticket': {'entry': 0, 'num': 0, 'diff': 0},
+        'ticket': ticket_info,
         'stone': granted['stone'],
-        'remainDayNum': 10,
+        'remainDayNum': remain_day,
         'disCriteNum': 0,
         'activityType': 27,
         'roulette_cfgs': cfgs,
-        'itemnum': 0,
+        'itemnum': ticket_info['num'],
         'userscorearr': [user_score],
         'userScore': user_score,
-        'score_items': _score_roulette_boxes(rel_row, sr.get('claimed', [])),
+        'score_items': _score_roulette_boxes(rel_row, sr.get('claimed', []), sr['score']),
     })
     return codec.Frame(opcode=4359, payload=out).pack()
 
 
-def build_s2c_fresh_tc_act_score_roulette(_payload: bytes) -> bytes:
+def build_s2c_fresh_tc_act_score_roulette(payload: bytes) -> bytes:
     """处理 C2S_FreshTcActScoreRoulette(4360) 刷新积分排行榜。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    act_entry = r.i32()
     st = battle_data.PROGRESS_STATE
+    sr = st.get('txScoreRoulette', {}).get(str(act_entry), {})
+    cur_score = int(sr.get('score', 0))
     out = fastbuf_auto.encode_class('S2C_FreshTcActScoreRoulette', {
         'result': 0,
-        'userscorearr': [{'name': str(st.get('name', 'mt2crack1')), 'score': 10, 'order': 1}],
+        'userscorearr': [{'name': str(st.get('name', 'mt2crack1')), 'score': cur_score, 'order': 1}],
     })
     return codec.Frame(opcode=4361, payload=out).pack()
 
@@ -1112,13 +1384,27 @@ def build_s2c_obtain_tc_act_score_item(payload: bytes) -> bytes:
     st = battle_data.PROGRESS_STATE
     sr_all = st.setdefault('txScoreRoulette', {})
     sr = sr_all.setdefault(str(act_entry), {'score': 0, 'claimed': []})
+    cur_score = int(sr.get('score', 0))
     claimed_scores = sr.setdefault('claimed', [])
-    if score not in claimed_scores:
-        claimed_scores.append(score)
-
-    boxes = _score_roulette_boxes(rel_row, claimed_scores)
+    boxes = _score_roulette_boxes(rel_row, claimed_scores, cur_score)
     target_box = next((b for b in boxes if b['score'] == score), None)
-    schema_id = target_box['reward_entry'] if target_box else 231
+
+    if target_box is None or cur_score < score or score in claimed_scores:
+        out = fastbuf_auto.encode_class('S2C_ObtainTcActScoreItem', {
+            'result': 1,
+            'universialRewards': _to_universial_reward({
+                'addGold': 0, 'addStone': 0, 'addPhyForce': 0, 'addExp': 0,
+                'gold': int(st.get('gold', 100000)), 'stone': int(st.get('stone', 10000)),
+                'phyForce': int(st.get('phyForce', 120)), 'exp': int(st.get('exp', 0)),
+                'courage': int(st.get('courage', 0)), 'items': [],
+            }),
+            'score_items': boxes,
+        })
+        return codec.Frame(opcode=4369, payload=out).pack()
+
+    claimed_scores.append(score)
+    boxes = _score_roulette_boxes(rel_row, claimed_scores, cur_score)
+    schema_id = target_box['reward_entry']
     rewards = _resolve_schema_rewards(schema_id) or [(3, -1, 50000)]
     granted = _grant_affix_rewards(rewards, save=True)
 
@@ -1150,6 +1436,16 @@ def build_s2c_user_roulette_state(payload: bytes) -> bytes:
     return codec.Frame(opcode=4709, payload=out).pack()
 
 
+def _resolve_user_roulette_sub_ids(unid: int) -> List[int]:
+    for row in _read_tsv_dict('tencent_activity_config.tsv.bytes').values():
+        if _to_int(_get_col(row, 1), -1) == unid:
+            parsed = _split_pipe_ints(_get_col(row, 18))
+            if parsed:
+                return parsed
+            break
+    return [0]
+
+
 def build_s2c_get_new_user_roulette(payload: bytes) -> bytes:
     """处理 C2S_GetNewUserRoulette(4710) 嘉年华转盘抽奖。"""
     r = codec.FastBufReader(payload)
@@ -1159,12 +1455,80 @@ def build_s2c_get_new_user_roulette(payload: bytes) -> bytes:
     st = battle_data.PROGRESS_STATE
     ur = st.setdefault('txUserRoulette', {})
     got = ur.setdefault(str(unid), [0] * 12)
-    idx = next((i for i, v in enumerate(got) if v == 0), 0)
+    if len(got) < 12:
+        got.extend([0] * (12 - len(got)))
+
+    available = [i for i in range(12) if int(got[i]) == 0]
+    if not available:
+        out = fastbuf_auto.encode_class('S2C_GetNewUserRoulette', {
+            'result': 1,
+            'activity_unid': unid,
+            'stone': int(st.get('stone', 10000)),
+            'gold': int(st.get('gold', 100000)),
+            'index': 0,
+            'rewardItems': [],
+        })
+        return codec.Frame(opcode=4711, payload=out).pack()
+
+    sub_ids = _resolve_user_roulette_sub_ids(unid)
+    sub_id = sub_ids[0]
+
+    # 按 tencent_rotate_price_config 校验并扣除本次抽奖消耗
+    draw_step = sum(1 for v in got[:12] if int(v) != 0)
+    price_tbl = _read_tsv_dict('tencent_rotate_price_config.tsv.bytes')
+    price_row = price_tbl.get(sub_id) or price_tbl.get(0)
+    if price_row:
+        buy_type = _to_int(_get_col(price_row, 2), 1)
+        buy_id = _to_int(_get_col(price_row, 3), 0)
+        price = max(0, _to_int(_get_col(price_row, 4 + min(draw_step, 11)), 0))
+        if price > 0:
+            if buy_type == 1:
+                cur_stone = int(st.get('stone', 10000))
+                if cur_stone < price:
+                    out = fastbuf_auto.encode_class('S2C_GetNewUserRoulette', {
+                        'result': 1,
+                        'activity_unid': unid,
+                        'stone': cur_stone,
+                        'gold': int(st.get('gold', 100000)),
+                        'index': 0,
+                        'rewardItems': [],
+                    })
+                    return codec.Frame(opcode=4711, payload=out).pack()
+                st['stone'] = cur_stone - price
+                _record_stone_consumed(st, price)
+            elif buy_type == 3 and buy_id > 0:
+                owned = int(st.get('items', {}).get(str(buy_id), 0))
+                if owned < price:
+                    out = fastbuf_auto.encode_class('S2C_GetNewUserRoulette', {
+                        'result': 1,
+                        'activity_unid': unid,
+                        'stone': int(st.get('stone', 10000)),
+                        'gold': int(st.get('gold', 100000)),
+                        'index': 0,
+                        'rewardItems': [],
+                    })
+                    return codec.Frame(opcode=4711, payload=out).pack()
+                battle_data.add_item(buy_id, -price, save=False)
+
+    # 按 tencent_rotate_gift_config 权重从剩余未中奖格子中随机抽取
+    slots_with_w = _get_roulette_slots_with_weights(33, sub_ids)
+    weights = [
+        max(1, slots_with_w[i][1]) if i < len(slots_with_w) else 1
+        for i in available
+    ]
+    idx = random.choices(available, weights=weights, k=1)[0]
     got[idx] = 1
 
-    cfgs = _build_roulette_cfgs(33, [0])
-    chosen = cfgs[idx] if idx < len(cfgs) else {'affixType': 3, 'parameter1': -1, 'parameter2': 50000}
-    granted = _grant_affix_rewards([(chosen['affixType'], chosen['parameter1'], chosen['parameter2'])], save=True)
+    chosen = slots_with_w[idx][0] if idx < len(slots_with_w) else {'affixType': 2, 'parameter1': 1, 'parameter2': 50000}
+    raw_type, raw_id, raw_cnt = chosen['affixType'], chosen['parameter1'], chosen['parameter2']
+    # tencent_rotate_gift_config: 2=Gold, 3=Item, 4=Stone -> 转换为 _grant_affix_rewards 的 AffixType
+    if raw_type == 2:
+        grant_tuple = (3, -1, raw_cnt)
+    elif raw_type == 3 and raw_id > 0:
+        grant_tuple = (14, raw_id, raw_cnt)
+    else:
+        grant_tuple = (raw_type, raw_id, raw_cnt)
+    granted = _grant_affix_rewards([grant_tuple], save=True)
 
     out = fastbuf_auto.encode_class('S2C_GetNewUserRoulette', {
         'result': 0,

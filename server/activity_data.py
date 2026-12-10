@@ -233,6 +233,9 @@ _SEVEN_DAY_CACHE: Optional[Dict[int, List[Tuple[int, int, int]]]] = None
 _ONLINE_GIFT_CACHE: Optional[List[Dict[str, Any]]] = None
 _NEW_TARGET_CACHE: Optional[List[Dict[str, Any]]] = None
 _WAR_ORDER_CFG_CACHE: Optional[List[Dict[str, Any]]] = None
+_WAR_ORDER_EXTRA_CFG_CACHE: Optional[List[Dict[str, Any]]] = None
+_WAR_ORDER_CONV_CFG_CACHE: Optional[List[Dict[str, Any]]] = None
+_WAR_ORDER_VAR_CACHE: Optional[Dict[str, int]] = None
 _NEW_SERVER_GIFT_CACHE: Optional[Dict[int, Dict[str, Any]]] = None
 _NEW_SERVER_ROOKIE_CACHE: Optional[Dict[int, List[Tuple[int, int, int]]]] = None
 _NEW_SERVER_GROWUP_CACHE: Optional[Dict[int, List[Tuple[int, int, int]]]] = None
@@ -383,6 +386,77 @@ def _get_war_order_configs() -> List[Dict[str, Any]]:
                 })
         _WAR_ORDER_CFG_CACHE = rows
     return _WAR_ORDER_CFG_CACHE
+
+
+def _get_war_order_extra_configs() -> List[Dict[str, Any]]:
+    """读取 battle_pass_extra_config.tsv.bytes 第 0 期战令额外奖励配置。"""
+    global _WAR_ORDER_EXTRA_CFG_CACHE
+    if _WAR_ORDER_EXTRA_CFG_CACHE is None:
+        rows: List[Dict[str, Any]] = []
+        for cols in _read_tsv_rows('battle_pass_extra_config.tsv.bytes'):
+            if len(cols) >= 7 and _to_int(cols[1], -1) == 0:
+                rows.append({
+                    'entry': _to_int(cols[0], 0),
+                    'round': _to_int(cols[1], 0),
+                    'level': _to_int(cols[2], 105),
+                    'item_type': _to_int(cols[3], 2),
+                    'item_entry': _to_int(cols[4], 2421),
+                    'item_count': _to_int(cols[5], 1),
+                    'interval_lvl': _to_int(cols[6], 5),
+                })
+        _WAR_ORDER_EXTRA_CFG_CACHE = rows
+    return _WAR_ORDER_EXTRA_CFG_CACHE
+
+
+def _get_war_order_conversion_configs() -> List[Dict[str, Any]]:
+    """读取 battle_pass_conversion_config.tsv.bytes 第 0 期战令兑换商店配置。"""
+    global _WAR_ORDER_CONV_CFG_CACHE
+    if _WAR_ORDER_CONV_CFG_CACHE is None:
+        rows: List[Dict[str, Any]] = []
+        for cols in _read_tsv_rows('battle_pass_conversion_config.tsv.bytes'):
+            if len(cols) >= 9 and _to_int(cols[1], -1) == 0:
+                rows.append({
+                    'entry': _to_int(cols[0], 0),
+                    'round': _to_int(cols[1], 0),
+                    'item_type': _to_int(cols[2], 4),
+                    'item_entry': _to_int(cols[3], 3188),
+                    'item_count': _to_int(cols[4], 10),
+                    'reward_entry': _to_int(cols[6], 2619),
+                    'reward_count': _to_int(cols[7], 1),
+                    'counts_limit': _to_int(cols[8], 1),
+                })
+        _WAR_ORDER_CONV_CFG_CACHE = rows
+    return _WAR_ORDER_CONV_CFG_CACHE
+
+
+def _get_war_order_variables() -> Dict[str, int]:
+    """读取 battle_pass_variable_config.tsv.bytes 战令全局参数（duration 单位为分钟）。"""
+    global _WAR_ORDER_VAR_CACHE
+    if _WAR_ORDER_VAR_CACHE is None:
+        var = {
+            'enable': 1,
+            'duration': 43200,
+            'pay_time1': 10,
+            'pay_time2': 6,
+            'pay_time3': 6,
+        }
+        for cols in _read_tsv_rows('battle_pass_variable_config.tsv.bytes'):
+            if len(cols) >= 6:
+                var = {
+                    'enable': _to_int(cols[1], 1),
+                    'duration': max(60, _to_int(cols[2], 43200)),
+                    'pay_time1': max(0, _to_int(cols[3], 10)),
+                    'pay_time2': max(0, _to_int(cols[4], 6)),
+                    'pay_time3': max(0, _to_int(cols[5], 6)),
+                }
+                break
+        _WAR_ORDER_VAR_CACHE = var
+    return _WAR_ORDER_VAR_CACHE
+
+
+def _get_war_order_level(score: int) -> int:
+    """根据战令积分计算当前等级（battle_pass_level_config 每级 100 经验）。"""
+    return max(0, int(score) // 100)
 
 
 def _get_new_server_gift_configs() -> Dict[int, Dict[str, Any]]:
@@ -842,17 +916,19 @@ def build_s2c_war_order_state() -> bytes:
     """构造 S2C_WarOrderState(4677) 应答。"""
     _create_t, server_start = _ensure_server_timestamps()
     st = battle_data.PROGRESS_STATE
+    var = _get_war_order_variables()
+    counts = st.get('warOrderBuyLevelCounts', {})
     payload = fastbuf_auto.encode_class('S2C_WarOrderState', {
         'result': 0,
         'number': 0,
         'startTime': server_start,
-        'durationTime': 30 * 86400,
+        'durationTime': var['duration'],
         'totalScore': int(st.get('warOrderScore', 500)),
-        'stoneState': int(st.get('warOrderStoneState', 1)),
+        'stoneState': int(st.get('warOrderStoneState', 0)),
         'payState': int(st.get('warOrderPayState', 0)),
-        'firstTimes': 1,
-        'secondTimes': 1,
-        'thirdTimes': 1,
+        'firstTimes': max(0, var['pay_time1'] - int(counts.get('first', 0))),
+        'secondTimes': max(0, var['pay_time2'] - int(counts.get('second', 0))),
+        'thirdTimes': max(0, var['pay_time3'] - int(counts.get('third', 0))),
     })
     return codec.Frame(opcode=4677, payload=payload).pack()
 
@@ -878,11 +954,36 @@ def build_s2c_req_war_order_configs() -> bytes:
         }
         for c in cfgs
     ]
+    extras_list = [
+        {
+            'war_order_exreward_entry': c['entry'],
+            'war_order_exround_number': c['round'],
+            'war_order_exreward_level': c['level'],
+            'war_order_exitem_type': c['item_type'],
+            'war_order_exitem_entry': c['item_entry'],
+            'war_order_exitem_count': c['item_count'],
+            'war_order_exinterval_lvl': c['interval_lvl'],
+        }
+        for c in _get_war_order_extra_configs()
+    ]
+    conversions_list = [
+        {
+            'war_conversion_entry': c['entry'],
+            'war_conversion_round': c['round'],
+            'war_conversion_item_type': c['item_type'],
+            'war_conversion_item_entry': c['item_entry'],
+            'war_conversion_item_count': c['item_count'],
+            'war_conversion_reward_entry': c['reward_entry'],
+            'war_conversion_reward_count': c['reward_count'],
+            'war_conversion_counts_limit': c['counts_limit'],
+        }
+        for c in _get_war_order_conversion_configs()
+    ]
     payload = fastbuf_auto.encode_class('S2C_ReqWarOrderConfigs', {
         'result': 0,
         'normal_reward_configs': normal_list,
-        'extras_reward_configs': [],
-        'conversions_configs': [],
+        'extras_reward_configs': extras_list,
+        'conversions_configs': conversions_list,
     })
     return codec.Frame(opcode=4913, payload=payload).pack()
 
@@ -892,6 +993,7 @@ def build_s2c_get_war_order_rewards() -> bytes:
     st = battle_data.PROGRESS_STATE
     claimed = st.get('warOrderClaimed', {})
     cfgs = _get_war_order_configs()
+    extra_cfgs = _get_war_order_extra_configs()
     stone_rewards = [
         {
             'rewardType': 0,
@@ -908,17 +1010,38 @@ def build_s2c_get_war_order_rewards() -> bytes:
         }
         for c in cfgs
     ]
+    extra_rewards = [
+        {
+            'rewardType': 2,
+            'rewardLevel': c['level'],
+            'isGot': 1 if claimed.get(f"2_{c['level']}") else 0,
+        }
+        for c in extra_cfgs
+    ]
     payload = fastbuf_auto.encode_class('S2C_GetWarOrderRewards', {
         'result': 0,
-        'stoneState': int(st.get('warOrderStoneState', 1)),
+        'stoneState': int(st.get('warOrderStoneState', 0)),
         'payState': int(st.get('warOrderPayState', 0)),
         'number': 0,
         'stoneRewards': stone_rewards,
         'payRewards': pay_rewards,
-        'extraRewards': [],
+        'extraRewards': extra_rewards,
         'warOrderScore': int(st.get('warOrderScore', 500)),
     })
     return codec.Frame(opcode=4679, payload=payload).pack()
+
+
+def _norm_wo_reward(rtype: int, rentry: int, rcnt: int) -> Optional[Tuple[int, int, int]]:
+    if rcnt <= 0:
+        return None
+    # battle_pass_reward_config / battle_pass_extra_config: 0=Gold, 1=Stone, 2=Item
+    if rtype == 0:
+        return (2, -1, rcnt)
+    if rtype == 1:
+        return (3, -1, rcnt)
+    if rtype == 2:
+        return (4, rentry, rcnt)
+    return (rtype, rentry, rcnt)
 
 
 def build_s2c_get_one_war_order_reward(payload: bytes) -> bytes:
@@ -929,25 +1052,51 @@ def build_s2c_get_one_war_order_reward(payload: bytes) -> bytes:
     reward_type = r.i32()
 
     st = battle_data.PROGRESS_STATE
-    claimed = st.setdefault('warOrderClaimed', {})
-    claimed[f'{reward_type}_{wo_level}'] = True
-    rewards: List[Tuple[int, int, int]] = []
-    def _norm_wo(rtype: int, rentry: int, rcnt: int) -> Tuple[int, int, int]:
-        # battle_pass_reward_config: 0=Gold, 2=Item
-        if rtype == 0:
-            return (2, -1, rcnt)
-        if rtype == 2:
-            return (4, rentry, rcnt)
-        return (rtype, rentry, rcnt)
+    cur_level = _get_war_order_level(int(st.get('warOrderScore', 500)))
+    if wo_level > cur_level:
+        out = fastbuf_auto.encode_class('S2C_GetOneWarOrderReward', {
+            'result': 12399,  # OpResult_WarOrder_LevelReward_LevelLess
+            'gold': int(st.get('gold', 100000)),
+            'stone': int(st.get('stone', 10000)),
+            'rewardItems': [],
+        })
+        return codec.Frame(opcode=4705, payload=out).pack()
 
-    for c in _get_war_order_configs():
-        if c['level'] == wo_level:
-            if reward_type == 0:
-                rewards.append(_norm_wo(c['com_type'], c['com_entry'], c['com_count']))
-            else:
-                rewards.append(_norm_wo(c['adv1_type'], c['adv1_entry'], c['adv1_count']))
-                rewards.append(_norm_wo(c['adv2_type'], c['adv2_entry'], c['adv2_count']))
-            break
+    claimed = st.setdefault('warOrderClaimed', {})
+    key = f'{reward_type}_{wo_level}'
+    if claimed.get(key):
+        out = fastbuf_auto.encode_class('S2C_GetOneWarOrderReward', {
+            'result': 12400,  # OpResult_WarOrder_LevelReward_Already_Got
+            'gold': int(st.get('gold', 100000)),
+            'stone': int(st.get('stone', 10000)),
+            'rewardItems': [],
+        })
+        return codec.Frame(opcode=4705, payload=out).pack()
+
+    rewards: List[Tuple[int, int, int]] = []
+    if reward_type == 2:
+        for c in _get_war_order_extra_configs():
+            if c['level'] == wo_level:
+                item = _norm_wo_reward(c['item_type'], c['item_entry'], c['item_count'])
+                if item:
+                    rewards.append(item)
+                break
+    else:
+        for c in _get_war_order_configs():
+            if c['level'] == wo_level:
+                if reward_type == 0:
+                    item = _norm_wo_reward(c['com_type'], c['com_entry'], c['com_count'])
+                    if item:
+                        rewards.append(item)
+                else:
+                    for it in (
+                        _norm_wo_reward(c['adv1_type'], c['adv1_entry'], c['adv1_count']),
+                        _norm_wo_reward(c['adv2_type'], c['adv2_entry'], c['adv2_count']),
+                    ):
+                        if it:
+                            rewards.append(it)
+                break
+    claimed[key] = True
     if not rewards:
         rewards = [(4, 2422, 1)]
     granted = _grant_affix_rewards(rewards, save=True)
@@ -965,18 +1114,44 @@ def build_s2c_get_all_war_order_rewards() -> bytes:
     """处理 C2S_GetAllWarOrderRewards(4706) 一键领取战令奖励。"""
     st = battle_data.PROGRESS_STATE
     claimed = st.setdefault('warOrderClaimed', {})
+    cur_level = _get_war_order_level(int(st.get('warOrderScore', 500)))
+    stone_unlocked = int(st.get('warOrderStoneState', 0)) == 1
+    pay_unlocked = int(st.get('warOrderPayState', 0)) == 1
     rewards: List[Tuple[int, int, int]] = []
-    for c in _get_war_order_configs()[:5]:
-        key = f"0_{c['level']}"
-        if not claimed.get(key):
-            claimed[key] = True
-            rtype, rentry, rcnt = c['com_type'], c['com_entry'], c['com_count']
-            if rtype == 0:
-                rewards.append((2, -1, rcnt))
-            elif rtype == 2:
-                rewards.append((4, rentry, rcnt))
-            else:
-                rewards.append((rtype, rentry, rcnt))
+
+    for c in _get_war_order_configs():
+        lv = c['level']
+        if lv > cur_level:
+            continue
+        k0 = f"0_{lv}"
+        if not claimed.get(k0):
+            claimed[k0] = True
+            it = _norm_wo_reward(c['com_type'], c['com_entry'], c['com_count'])
+            if it:
+                rewards.append(it)
+        if stone_unlocked or pay_unlocked:
+            k1 = f"1_{lv}"
+            if not claimed.get(k1):
+                claimed[k1] = True
+                for it in (
+                    _norm_wo_reward(c['adv1_type'], c['adv1_entry'], c['adv1_count']),
+                    _norm_wo_reward(c['adv2_type'], c['adv2_entry'], c['adv2_count']),
+                ):
+                    if it:
+                        rewards.append(it)
+
+    if stone_unlocked and pay_unlocked:
+        for c in _get_war_order_extra_configs():
+            lv = c['level']
+            if lv > cur_level:
+                continue
+            k2 = f"2_{lv}"
+            if not claimed.get(k2):
+                claimed[k2] = True
+                it = _norm_wo_reward(c['item_type'], c['item_entry'], c['item_count'])
+                if it:
+                    rewards.append(it)
+
     granted = _grant_affix_rewards(rewards, save=True)
     out = fastbuf_auto.encode_class('S2C_GetAllWarOrderRewards', {
         'result': 0,
@@ -1223,12 +1398,56 @@ def build_s2c_draw_activity_prize(payload: bytes) -> bytes:
     return codec.Frame(opcode=1136, payload=out).pack()
 
 
+_CONTINUE_CHARGE_TIERS = 7
+
+
+def _ensure_continue_charge_state() -> Dict[str, Any]:
+    st = battle_data.PROGRESS_STATE
+    cc = st.setdefault('continueCharge', {'count': 0, 'claimed': []})
+    if not isinstance(cc, dict):
+        cc = {'count': 0, 'claimed': []}
+        st['continueCharge'] = cc
+    cc.setdefault('count', 0)
+    cc.setdefault('claimed', [])
+    return cc
+
+
+def build_s2c_get_continue_charge_state(payload: bytes) -> bytes:
+    """处理 C2S_GetContinueChargeState(4754 -> 4755) 查询超值连充各档状态。"""
+    r = codec.FastBufReader(payload)
+    r.i64(); r.i32(); r.i32()
+    _act_id = r.i32()
+
+    cc = _ensure_continue_charge_state()
+    count = int(cc.get('count', 0))
+    claimed = set(int(x) for x in cc.get('claimed', []))
+    flags: List[int] = []
+    for idx in range(_CONTINUE_CHARGE_TIERS):
+        if idx in claimed:
+            flags.append(3)  # E_UNIREWARD_FLAG_HAVE_DRAW
+        elif idx < count:
+            flags.append(2)  # E_UNIREWARD_FLAG_CAN_DRAW
+        else:
+            flags.append(1)  # E_UNIREWARD_FLAG_NOT_FINISH
+
+    out = fastbuf_auto.encode_class('S2C_GetContinueChargeState', {
+        'result': 0,
+        'chargeState': flags,
+    })
+    return codec.Frame(opcode=4755, payload=out).pack()
+
+
 def build_s2c_get_continue_charge_rewards(payload: bytes) -> bytes:
     """处理 C2S_GetContinueChargeRewards(4756) 领取超值返利奖励。"""
     r = codec.FastBufReader(payload)
     r.i64(); r.i32(); r.i32()
     _act_id = r.i32()
     index_id = r.i32()
+
+    cc = _ensure_continue_charge_state()
+    claimed = cc.setdefault('claimed', [])
+    if index_id not in claimed:
+        claimed.append(index_id)
 
     st = battle_data.PROGRESS_STATE
     granted = _grant_affix_rewards([(2, -1, 100), (4, 2422, 1)], save=True)
@@ -1245,6 +1464,16 @@ def build_s2c_get_continue_charge_rewards(payload: bytes) -> bytes:
         'newTitle': [],
     })
     return codec.Frame(opcode=4757, payload=out).pack()
+
+
+def on_pay_continue_charge_settled(goods_id: str, buy_count: int = 1) -> None:
+    """连充直购(locojoy.wechat.charge.continue.sys.*)结算后递增连充次数。"""
+    if 'charge.continue.sys.' in goods_id:
+        cc = _ensure_continue_charge_state()
+        cc['count'] = min(_CONTINUE_CHARGE_TIERS, int(cc.get('count', 0)) + max(1, int(buy_count)))
+
+
+battle_data.set_pay_settled_callback(on_pay_continue_charge_settled)
 
 
 # ---------------------------------------------------------------------------

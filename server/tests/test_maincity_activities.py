@@ -272,6 +272,85 @@ class TestMainCityActivities(unittest.TestCase):
             r7.u32()
         self.assertTrue(r7.bool())
 
+    def test_war_order_full_configs_rewards_and_claim_all(self) -> None:
+        """战令 4913/4677/4679 必须返回非空 extras_reward_configs/conversions_configs/extraRewards，且 4704/4706 正常领奖。"""
+        battle_data.PROGRESS_STATE['warOrderScore'] = 10500
+        battle_data.PROGRESS_STATE['warOrderStoneState'] = 1
+        battle_data.PROGRESS_STATE['warOrderPayState'] = 1
+        battle_data.PROGRESS_STATE['warOrderClaimed'] = {}
+        battle_data.PROGRESS_STATE['warOrderBuyLevelCounts'] = {'first': 0, 'second': 0, 'third': 0}
+
+        # 4913 S2C_ReqWarOrderConfigs
+        f_cfg = codec.parse_frame(activity_data.build_s2c_req_war_order_configs())
+        self.assertEqual(f_cfg.opcode, 4913)
+        rc = codec.FastBufReader(f_cfg.payload)
+        self.assertEqual(rc.i32(), 0)
+        normal_cnt = rc.i16()
+        self.assertEqual(normal_cnt, 100)
+        for _ in range(normal_cnt * 13):
+            rc.i32()
+        extra_cnt = rc.i16()
+        self.assertGreater(extra_cnt, 0)
+        for _ in range(extra_cnt * 7):
+            rc.i32()
+        conv_cnt = rc.i16()
+        self.assertGreater(conv_cnt, 0)
+
+        # 4677 S2C_WarOrderState
+        f_state = codec.parse_frame(activity_data.build_s2c_war_order_state())
+        self.assertEqual(f_state.opcode, 4677)
+        rs = codec.FastBufReader(f_state.payload)
+        self.assertEqual(rs.i32(), 0)   # result
+        self.assertEqual(rs.i32(), 0)   # number
+        _start = rs.i32()
+        dur = rs.i32()
+        self.assertEqual(dur, 43200)    # 30 days in minutes
+        self.assertEqual(rs.i32(), 10500)  # totalScore
+        self.assertEqual(rs.i32(), 1)   # stoneState
+        self.assertEqual(rs.i32(), 1)   # payState
+        self.assertEqual(rs.i32(), 10)  # firstTimes remaining
+        self.assertEqual(rs.i32(), 6)   # secondTimes remaining
+        self.assertEqual(rs.i32(), 6)   # thirdTimes remaining
+
+        # 4679 S2C_GetWarOrderRewards
+        f_rew = codec.parse_frame(activity_data.build_s2c_get_war_order_rewards())
+        self.assertEqual(f_rew.opcode, 4679)
+        rr = codec.FastBufReader(f_rew.payload)
+        self.assertEqual(rr.i32(), 0)
+        self.assertEqual(rr.i32(), 1)
+        self.assertEqual(rr.i32(), 1)
+        self.assertEqual(rr.i32(), 0)
+        stone_cnt = rr.i16()
+        self.assertEqual(stone_cnt, 100)
+        for _ in range(stone_cnt * 3):
+            rr.i32()
+        pay_cnt = rr.i16()
+        self.assertEqual(pay_cnt, 100)
+        for _ in range(pay_cnt * 3):
+            rr.i32()
+        extra_rew_cnt = rr.i16()
+        self.assertEqual(extra_rew_cnt, extra_cnt)
+        for _ in range(extra_rew_cnt * 3):
+            rr.i32()
+        self.assertEqual(rr.i32(), 10500)
+
+        # 4704 领取 105 级额外奖励 (rewardType=2)
+        w_ex = _make_c2s_header()
+        w_ex.i32(105).i32(2)
+        f_ex = codec.parse_frame(activity_data.build_s2c_get_one_war_order_reward(w_ex.getvalue()))
+        self.assertEqual(f_ex.opcode, 4705)
+        self.assertEqual(codec.FastBufReader(f_ex.payload).i32(), 0)
+        self.assertTrue(battle_data.PROGRESS_STATE['warOrderClaimed'].get('2_105'))
+
+        # 4706 一键领取
+        f_all = codec.parse_frame(activity_data.build_s2c_get_all_war_order_rewards())
+        self.assertEqual(f_all.opcode, 4707)
+        self.assertEqual(codec.FastBufReader(f_all.payload).i32(), 0)
+        self.assertTrue(battle_data.PROGRESS_STATE['warOrderClaimed'].get('0_1'))
+        self.assertTrue(battle_data.PROGRESS_STATE['warOrderClaimed'].get('1_1'))
+        self.assertTrue(battle_data.PROGRESS_STATE['warOrderClaimed'].get('0_100'))
+        self.assertTrue(battle_data.PROGRESS_STATE['warOrderClaimed'].get('1_100'))
+
 
 if __name__ == '__main__':
     unittest.main()

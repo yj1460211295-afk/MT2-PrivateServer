@@ -8,6 +8,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import battle_data
 import codec
+from tests.test_runestone_purchase import _decode_class, _load_schema
+
+_SCHEMA = _load_schema()
 
 
 def _pack_c2s_use_item(item_entry: int, use_num: int = 1, select_index: int = 0) -> bytes:
@@ -20,49 +23,7 @@ def _pack_c2s_use_item(item_entry: int, use_num: int = 1, select_index: int = 0)
 def _decode_s2c_use_item(frame_bytes: bytes) -> dict:
     frame = codec.parse_frame(frame_bytes)
     assert frame.opcode == 882
-    r = codec.FastBufReader(frame.payload)
-    result = r.i32()
-    use_item = {'entry': r.i32(), 'num': r.i32(), 'diff': r.i32()}
-    gold = r.i32()
-    change_card_cnt = r.i16()
-    assert change_card_cnt == 0
-    # BattleReward 字段顺序严格对应 fastbuf_schema.json
-    r_gold = r.i64()
-    r_exp = r.u32()
-    r_courage = r.u32()
-    for _ in range(4):  # monster_drop, cards, equips, gems
-        assert r.i16() == 0
-    for _ in range(10):  # freetoy..copper_key
-        r.u32()
-    need_add_drop_item = r.bool()
-    r_stone = r.u32()
-    _r_badge = r.u32()
-    assert r.i16() == 0  # dropMaterialList
-    assert r.i16() == 0  # dropScrollList
-    r_phyforce = r.u32()
-    for _ in range(2):  # present, components
-        assert r.i16() == 0
-    _r_eq = r.u32()
-    assert r.i16() == 0  # discovery_card
-    item_cnt = r.i16()
-    reward_items = [
-        {'entry': r.i32(), 'num': r.i32(), 'diff': r.i32()}
-        for _ in range(item_cnt)
-    ]
-    return {
-        'result': result,
-        'useItem': use_item,
-        'gold': gold,
-        'reward': {
-            'gold': r_gold,
-            'exp': r_exp,
-            'courage': r_courage,
-            'need_add_drop_item': need_add_drop_item,
-            'stone': r_stone,
-            'phyforce': r_phyforce,
-            'items': reward_items,
-        },
-    }
+    return _decode_class(codec.FastBufReader(frame.payload), 'S2C_UseItem', _SCHEMA)
 
 
 class UseItemSelfSelectGiftTest(unittest.TestCase):
@@ -120,6 +81,62 @@ class UseItemSelfSelectGiftTest(unittest.TestCase):
             self.assertEqual(dec['useItem'], {'entry': 3073, 'num': 0, 'diff': -1})
             self.assertFalse(dec['reward']['need_add_drop_item'])
             self.assertEqual(dec['reward']['items'], [])
+
+    def test_use_exp_potion_adds_exp_pool(self):
+        """使用 701 魔法药剂(type=4, param0=400)应增加英雄经验池并写入 reward.exp_pool."""
+        battle_data.PROGRESS_STATE['items'] = {'701': 5}
+        battle_data.PROGRESS_STATE['expPool'] = 1000
+        with mock.patch.object(battle_data, 'save_progress'):
+            resp = battle_data.build_s2c_use_item(_pack_c2s_use_item(701, 2, 0))
+            dec = _decode_s2c_use_item(resp)
+            self.assertEqual(dec['result'], 0)
+            self.assertEqual(dec['useItem'], {'entry': 701, 'num': 3, 'diff': -2})
+            self.assertEqual(dec['reward']['exp_pool'], 800)
+            self.assertTrue(dec['reward']['need_add_drop_item'])
+            self.assertEqual(battle_data.PROGRESS_STATE['expPool'], 1800)
+
+    def test_use_exp_potion_blocked_at_limit(self):
+        """经验池已达 MAX_USER_EXP_POOL_LIMIT 时，使用魔法药剂返回错误且不消耗道具."""
+        battle_data.PROGRESS_STATE['items'] = {'701': 5}
+        battle_data.PROGRESS_STATE['expPool'] = battle_data.MAX_USER_EXP_POOL_LIMIT
+        with mock.patch.object(battle_data, 'save_progress'):
+            resp = battle_data.build_s2c_use_item(_pack_c2s_use_item(701, 1, 0))
+            dec = _decode_s2c_use_item(resp)
+            self.assertNotEqual(dec['result'], 0)
+            self.assertEqual(dec['useItem'], {'entry': 701, 'num': 5, 'diff': 0})
+            self.assertEqual(battle_data.PROGRESS_STATE['items']['701'], 5)
+            self.assertEqual(battle_data.PROGRESS_STATE['expPool'], battle_data.MAX_USER_EXP_POOL_LIMIT)
+
+    def test_http_get_user_info_syncs_exp_pool_and_limit(self):
+        """端到端 HTTP 验证：S2C_GetUserInfo 下发 exp_pool 与 exp_pool_limit."""
+        import base64
+        import threading
+        import urllib.request
+        import stub_server
+
+        battle_data.PROGRESS_STATE['expPool'] = 12345
+        srv = stub_server.make_server(0, '127.0.0.1')
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            ses = codec.FastBufWriter().i64(10001).i32(123456).i32(80).getvalue()
+            body = base64.b64encode(codec.Frame(opcode=codec.OP_C2S_GETUSERINFO, payload=ses).pack())
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{port}/ransmit.cgi?serverId=1&userid=10001',
+                data=body,
+                method='POST',
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                raw = base64.b64decode(resp.read())
+            f = codec.parse_frame(raw)
+            self.assertEqual(f.opcode, codec.OP_S2C_GETUSERINFO)
+            info = _decode_class(codec.FastBufReader(f.payload), 'S2C_GetUserInfo', _SCHEMA)['userInfo']
+            self.assertEqual(info['exp_pool'], 12345)
+            self.assertEqual(info['exp_pool_limit'], battle_data.MAX_USER_EXP_POOL_LIMIT)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == '__main__':

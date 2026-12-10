@@ -12,20 +12,36 @@ REPLACEMENT_BODY = """    .line 288
 
     invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    if-eqz p12, :cond_use_pid
+    if-eqz p0, :cond_use_ext
 
-    invoke-virtual {p12}, Ljava/lang/String;->length()I
+    invoke-virtual {p0}, Ljava/lang/String;->length()I
 
     move-result v1
 
-    if-lez v1, :cond_use_pid
+    if-lez v1, :cond_use_ext
 
-    invoke-virtual {v0, p12}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {v0, p0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    if-eqz p13, :goto_send
+
+    invoke-virtual {p13}, Ljava/lang/String;->length()I
+
+    move-result v1
+
+    if-lez v1, :goto_send
+
+    const-string v1, "|"
+
+    invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v0, p13}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
     goto :goto_send
 
-    :cond_use_pid
-    invoke-virtual {v0, p0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    :cond_use_ext
+    if-eqz p12, :goto_send
+
+    invoke-virtual {v0, p12}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
     :goto_send
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
@@ -43,7 +59,7 @@ REPLACEMENT_BODY = """    .line 288
 
 def main() -> int:
     text = GAMESDK_PATH.read_text(encoding="utf-8")
-    if 'const-string p0, "payCb"' in text:
+    if 'const-string v1, "|"' in text and 'const-string p0, "payCb"' in text:
         print("GameSDK.pay() already patched.")
         return 0
 

@@ -1,4 +1,5 @@
-"""玩家基础信息修改协议处理（头像、头像框、昵称、签名、称号）."""
+"""玩家基础信息修改协议处理（头像、头像框、昵称、签名、称号、符石购买体力）."""
+import datetime
 from typing import Any, Dict, Optional
 
 import battle_data
@@ -116,8 +117,82 @@ def build_s2c_set_user_title(payload: bytes) -> bytes:
     })
 
 
+def build_s2c_runestone_purchase(payload: bytes) -> bytes:
+    """处理 C2S_RUNESTONEPURCHASE(305 -> 306)：符石购买体力等."""
+    st = battle_data.PROGRESS_STATE
+    ptype = 0
+    r = _skip_session(payload)
+    if r is not None and len(payload) - r.pos >= 4:
+        ptype = r.i32()
+        if len(payload) - r.pos >= 4:
+            _param = r.i32()
+
+    status = battle_data.get_phyforce_buy_status(st)
+    cur_times = status['phyforce_buy_times']
+    max_times = status['max_phy_buy_times']
+    cost = status['buy_phy_cost']
+    cur_stone = int(st.get('stone', 10000))
+    cur_phy = int(st.get('phyForce', 120))
+
+    if ptype == 0:  # RunestonePurchaseType.E_RPT_PhyForce
+        if cur_times >= max_times:
+            return _pack_auto(306, 'S2C_RunestonePurchase', {
+                'result': 1301,  # OpResult_Not_Enough_Buy_Phyforce_Times
+                'type': ptype,
+                'stone': cur_stone,
+                'phyForce': cur_phy,
+                'phyforce_buy_times': cur_times,
+                'max_phy_buy_times': max_times,
+                'buy_phy_cost': cost,
+            })
+        if cur_stone < cost:
+            return _pack_auto(306, 'S2C_RunestonePurchase', {
+                'result': 111,  # OpResult_Not_Enough_Stone
+                'type': ptype,
+                'stone': cur_stone,
+                'phyForce': cur_phy,
+                'phyforce_buy_times': cur_times,
+                'max_phy_buy_times': max_times,
+                'buy_phy_cost': cost,
+            })
+        new_stone = cur_stone - cost
+        new_phy = cur_phy + battle_data.PHYFORCE_BUY_AMOUNT
+        new_times = cur_times + 1
+        st['stone'] = new_stone
+        st['phyForce'] = new_phy
+        st['phyForceBuyTimes'] = new_times
+        st['phyForceBuyDate'] = datetime.date.today().isoformat()
+        try:
+            import huodong_data
+            huodong_data._record_stone_consumed(st, cost)
+        except Exception:
+            pass
+        battle_data.save_progress(st)
+        return _pack_auto(306, 'S2C_RunestonePurchase', {
+            'result': 0,
+            'type': ptype,
+            'stone': new_stone,
+            'phyForce': new_phy,
+            'phyforce_buy_times': new_times,
+            'max_phy_buy_times': max_times,
+            'buy_phy_cost': battle_data.get_phy_buy_cost(new_times),
+        })
+
+    return _pack_auto(306, 'S2C_RunestonePurchase', {
+        'result': 0,
+        'type': ptype,
+        'stone': cur_stone,
+        'phyForce': cur_phy,
+        'phyforce_buy_times': cur_times,
+        'max_phy_buy_times': max_times,
+        'buy_phy_cost': cost,
+    })
+
+
 def handle_user_profile_packet(opcode: int, payload: bytes) -> Optional[bytes]:
     """统一分发玩家基础信息修改相关请求，未命中返回 None."""
+    if opcode == 305:
+        return build_s2c_runestone_purchase(payload)
     if opcode == 1027:
         return build_s2c_set_head(payload)
     if opcode == 1639:

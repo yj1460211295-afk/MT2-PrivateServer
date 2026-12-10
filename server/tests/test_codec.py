@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -250,6 +251,8 @@ class FrameTest(unittest.TestCase):
                 r_ch1.i32(); r_ch1.i32(); r_ch1.i32()
             self.assertNotIn(0, entries_ch1)
 
+            battle_data.PROGRESS_STATE['skillPoint'] = 10
+            battle_data.PROGRESS_STATE['skillPointTime'] = int(time.time())
             sp = codec.parse_frame(battle_data.build_s2c_get_skill_point()).payload
             r_sp = codec.FastBufReader(sp)
             self.assertEqual(r_sp.i32(), 0)
@@ -428,6 +431,144 @@ class FrameTest(unittest.TestCase):
                 s2c_dup = captured[0][1]
                 self.assertEqual(s2c_dup['newCard'][0]['newCard'], [])
                 self.assertEqual(s2c_dup['newCard'][0]['newItem'], [{'entry': 2579, 'num': 7, 'diff': 0}])
+            finally:
+                battle_data._SAVE_PATH = orig_save_path
+                battle_data.PROGRESS_STATE = orig_state
+
+    def test_query_tx_balance_reusable_and_settled_tokens(self):
+        import copy
+        import tempfile
+        from unittest import mock
+
+        import welfare_data
+
+        orig_save_path = battle_data._SAVE_PATH
+        orig_state = copy.deepcopy(battle_data.PROGRESS_STATE)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            battle_data._SAVE_PATH = os.path.join(tmpdir, 'save.json')
+            battle_data.PROGRESS_STATE = copy.deepcopy(orig_state)
+            battle_data.PROGRESS_STATE['stone'] = 1000
+            battle_data.PROGRESS_STATE['settledOrders'] = ['2067007001']
+            battle_data.PROGRESS_STATE['chargedProducts'] = []
+            battle_data.PROGRESS_STATE['welfare'] = {}
+            try:
+                captured = []
+                orig_encode = battle_data.fastbuf_auto.encode_class
+
+                def _cap(cls_name, data):
+                    captured.append((cls_name, copy.deepcopy(data)))
+                    return orig_encode(cls_name, data)
+
+                def _req(token: str) -> bytes:
+                    return codec.FastBufWriter().i64(10001).i32(123456).i32(1).string('').string(token).getvalue()
+
+                with mock.patch.object(battle_data.fastbuf_auto, 'encode_class', side_effect=_cap):
+                    # 1) 空 payToken 不发钻、isChange=0
+                    f_empty = codec.parse_frame(battle_data.build_s2c_query_tx_balance(_req('')))
+                    self.assertEqual(f_empty.opcode, 1062)
+                    self.assertEqual(captured[-1][1]['isChange'], 0)
+                    self.assertEqual(captured[-1][1]['payToken'], '')
+                    self.assertEqual(battle_data.PROGRESS_STATE['stone'], 1000)
+
+                    # 2) 固定通道号 ext='2067007001' 即使历史在 settledOrders 中，仍每次发钻并返回 isChange=1
+                    battle_data.build_s2c_query_tx_balance(_req('2067007001'))
+                    stone_after_first = battle_data.PROGRESS_STATE['stone']
+                    self.assertGreater(stone_after_first, 1000)
+                    self.assertEqual(captured[-1][1]['isChange'], 1)
+                    self.assertEqual(captured[-1][1]['payToken'], '2067007001')
+
+                    battle_data.build_s2c_query_tx_balance(_req('2067007001'))
+                    self.assertGreater(battle_data.PROGRESS_STATE['stone'], stone_after_first)
+                    self.assertEqual(captured[-1][1]['isChange'], 1)
+                    self.assertEqual(captured[-1][1]['payToken'], '2067007001')
+
+                    # 3) 同一 <goodsId>|<createTime>（createTime 为角色创建时间常量）连续两次点击充值 648：
+                    #    首次走首充双倍 (+12960)，第二次正常发钻 (+6480)，绝不能因 createTime 相同被拦截
+                    battle_data.PROGRESS_STATE['stone'] = 1000
+                    battle_data.PROGRESS_STATE['chargedProducts'] = []
+                    f_648_1 = codec.parse_frame(battle_data.build_s2c_query_tx_balance(_req('locojoy.immt.d.chs.6|1796867190')))
+                    self.assertEqual(battle_data.PROGRESS_STATE['stone'], 1000 + 6480 * 2)
+                    self.assertEqual(captured[-1][1]['balance'], 1000 + 6480 * 2)
+                    self.assertEqual(captured[-1][1]['isChange'], 1)
+                    self.assertEqual(captured[-1][1]['payToken'], 'locojoy.immt.d.chs.6|1796867190')
+
+                    f_648_2 = codec.parse_frame(battle_data.build_s2c_query_tx_balance(_req('locojoy.immt.d.chs.6|1796867190')))
+                    self.assertEqual(f_648_1.opcode, 1062)
+                    self.assertEqual(f_648_2.opcode, 1062)
+                    self.assertEqual(battle_data.PROGRESS_STATE['stone'], 1000 + 6480 * 2 + 6480)
+                    self.assertEqual(captured[-1][1]['balance'], 1000 + 6480 * 2 + 6480)
+                    self.assertEqual(captured[-1][1]['isChange'], 1)
+
+                    # 4) 等级基金 locojoy.wechat.level.3|1796867190 发钻 980 并解锁等级基金；
+                    #    ORD| 单次订单流水重复查单仍保持幂等不重复发钻，但返回 isChange=1
+                    before_fund = battle_data.PROGRESS_STATE['stone']
+                    battle_data.build_s2c_query_tx_balance(_req('locojoy.wechat.level.3|1796867190'))
+                    self.assertEqual(battle_data.PROGRESS_STATE['stone'], before_fund + 980)
+                    self.assertEqual(captured[-1][1]['isChange'], 1)
+                    self.assertEqual(captured[-1][1]['payToken'], 'locojoy.wechat.level.3|1796867190')
+                    self.assertEqual(welfare_data._ensure_fund_state(0)['isBuy'], 1)
+
+                    ord_token = 'ORD|locojoy.immt.d.chs.1|1|1796867999|1'
+                    before_ord = battle_data.PROGRESS_STATE['stone']
+                    battle_data.build_s2c_query_tx_balance(_req(ord_token))
+                    stone_after_ord = battle_data.PROGRESS_STATE['stone']
+                    self.assertGreater(stone_after_ord, before_ord)
+                    battle_data.build_s2c_query_tx_balance(_req(ord_token))
+                    self.assertEqual(battle_data.PROGRESS_STATE['stone'], stone_after_ord)
+                    self.assertEqual(captured[-1][1]['isChange'], 1)
+                    self.assertEqual(captured[-1][1]['payToken'], ord_token)
+
+                    # 4) 公共直购扩展覆盖：战令(zhanling) / 节日礼包(festival) / 限时礼包(limitgift)
+                    import misc_play_data, left_gift_data  # noqa: F401
+                    battle_data.PROGRESS_STATE['warOrderPayState'] = 0
+                    battle_data.build_s2c_query_tx_balance(_req('locojoy.wechat.zhanling.98|1796867200'))
+                    self.assertEqual(battle_data.PROGRESS_STATE['warOrderPayState'], 1)
+
+                    if 'locojoy.wechat.festival.6' in battle_data.PAY_PRODUCTS:
+                        before_fest = battle_data.PROGRESS_STATE['stone']
+                        battle_data.build_s2c_query_tx_balance(_req('locojoy.wechat.festival.6|1796867201'))
+                        self.assertGreater(battle_data.PROGRESS_STATE['stone'], before_fest)
+
+                    if 'locojoy.wechat.limitgift.0' in battle_data.PAY_PRODUCTS:
+                        battle_data.build_s2c_query_tx_balance(_req('locojoy.wechat.limitgift.0|1796867202'))
+                        self.assertEqual(
+                            battle_data.PROGRESS_STATE['limitGiftStates']['0']['giftState'],
+                            left_gift_data.LIMIT_GIFT_GOT,
+                        )
+
+                    # 5) 1800(Can_Pay_Flag), 4664(GetBuyGoodsList), 4754/4756(连充状态与领奖联动)
+                    import activity_data  # noqa: F401
+                    f1801 = codec.parse_frame(battle_data.build_s2c_can_pay_flag())
+                    self.assertEqual(f1801.opcode, 1801)
+                    r1801 = codec.FastBufReader(f1801.payload)
+                    self.assertEqual(r1801.i32(), 0)
+                    self.assertEqual(r1801.i32(), 1)
+
+                    f4665 = codec.parse_frame(battle_data.build_s2c_get_buy_goods_list())
+                    self.assertEqual(f4665.opcode, 4665)
+                    r4665 = codec.FastBufReader(f4665.payload)
+                    self.assertEqual(r4665.i32(), 0)
+                    self.assertIn('locojoy.wechat.level.3', r4665.string())
+
+                    battle_data.PROGRESS_STATE['continueCharge'] = {'count': 0, 'claimed': []}
+                    battle_data.build_s2c_query_tx_balance(_req('locojoy.wechat.charge.continue.sys.1|1796867300'))
+                    req4754 = codec.FastBufWriter().i64(10001).i32(1).i32(1).i32(2104221469).getvalue()
+                    f4755 = codec.parse_frame(activity_data.build_s2c_get_continue_charge_state(req4754))
+                    self.assertEqual(f4755.opcode, 4755)
+                    r4755 = codec.FastBufReader(f4755.payload)
+                    self.assertEqual(r4755.i32(), 0)
+                    cnt4755 = r4755.i16()
+                    flags4755 = [r4755.i32() for _ in range(cnt4755)]
+                    self.assertEqual(flags4755, [2, 1, 1, 1, 1, 1, 1])
+
+                    req4756 = codec.FastBufWriter().i64(10001).i32(1).i32(1).i32(2104221469).i32(0).getvalue()
+                    f4757 = codec.parse_frame(activity_data.build_s2c_get_continue_charge_rewards(req4756))
+                    self.assertEqual(f4757.opcode, 4757)
+                    f4755_after = codec.parse_frame(activity_data.build_s2c_get_continue_charge_state(req4754))
+                    r4755_after = codec.FastBufReader(f4755_after.payload)
+                    self.assertEqual(r4755_after.i32(), 0)
+                    flags_after = [r4755_after.i32() for _ in range(r4755_after.i16())]
+                    self.assertEqual(flags_after, [3, 1, 1, 1, 1, 1, 1])
             finally:
                 battle_data._SAVE_PATH = orig_save_path
                 battle_data.PROGRESS_STATE = orig_state

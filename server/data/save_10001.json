@@ -1,5 +1,5 @@
 {
-  "normalProgress": 14,
+  "normalProgress": 18,
   "passed": {
     "0": 3,
     "1": 3,
@@ -14,29 +14,78 @@
     "10": 3,
     "11": 3,
     "12": 3,
-    "13": 3
+    "13": 3,
+    "14": 3,
+    "15": 3,
+    "16": 3,
+    "17": 3
   },
-  "level": 7,
-  "exp": 40,
-  "gold": 55400,
-  "stone": 9800,
-  "phyForce": 54,
+  "level": 20,
+  "exp": 15,
+  "gold": 56482218,
+  "stone": 36154,
+  "phyForce": 59,
   "cards": {
     "1001": {
-      "level": 7,
-      "curExp": 90
+      "level": 8,
+      "curExp": 40,
+      "equips": [
+        {
+          "part": 0,
+          "entry": 253,
+          "quality": 2,
+          "lv": 8
+        },
+        {
+          "part": 1,
+          "entry": 5,
+          "quality": 2,
+          "lv": 8
+        },
+        {
+          "part": 2,
+          "entry": 6,
+          "quality": 2,
+          "lv": 8
+        },
+        {
+          "part": 3,
+          "entry": 7,
+          "quality": 2,
+          "lv": 8
+        },
+        {
+          "part": 4,
+          "entry": 8,
+          "quality": 2,
+          "lv": 8
+        },
+        {
+          "part": 5,
+          "entry": 9,
+          "quality": 2,
+          "lv": 8
+        }
+      ],
+      "starLv": 2,
+      "skills": [
+        8,
+        4,
+        1,
+        1
+      ]
     },
     "1002": {
-      "level": 7,
-      "curExp": 90
+      "level": 8,
+      "curExp": 40
     },
     "1003": {
       "level": 7,
-      "curExp": 90
+      "curExp": 120
     },
     "1004": {
-      "level": 7,
-      "curExp": 90
+      "level": 8,
+      "curExp": 40
     },
     "1005": {
       "entry": 15,
@@ -51,7 +100,7 @@
     },
     "1006": {
       "entry": 24,
-      "level": 1,
+      "level": 3,
       "curExp": 0,
       "skills": [
         1,
@@ -106,8 +155,8 @@
     },
     "1011": {
       "entry": 28,
-      "level": 2,
-      "curExp": 10,
+      "level": 3,
+      "curExp": 30,
       "skills": [
         1,
         1,
@@ -172,7 +221,7 @@
     },
     "1017": {
       "entry": 9,
-      "level": 1,
+      "level": 4,
       "curExp": 0,
       "skills": [
         1,
@@ -235,29 +284,2478 @@
         1,
         1
       ]
+    },
+    "1023": {
+      "entry": 270,
+      "level": 1,
+      "curExp": 0,
+      "skills": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "1024": {
+      "entry": 354,
+      "level": 1,
+      "curExp": 0,
+      "starLv": 1,
+      "skills": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "1025": {
+      "entry": 7,
+      "level": 1,
+      "curExp": 0,
+      "starLv": 1,
+      "skills": [
+        1,
+        1,
+        1,
+        1
+      ]
     }
   },
   "items": {
-    "700": 20,
-    "701": 10,
-    "702": 5,
-    "769": 10,
-    "770": 5,
-    "936": 50,
-    "2422": 10,
+    "700": 31,
+    "701": 20,
+    "702": 10,
+    "936": 70,
+    "2422": 15,
     "2423": 5,
-    "703": 30,
-    "704": 20,
-    "705": 20,
+    "703": 40,
+    "704": 5,
+    "705": 37,
     "706": 10,
-    "774": 15,
-    "775": 15,
+    "774": 14,
+    "775": 20,
     "856": 5,
     "857": 10,
     "1226": 10,
-    "1227": 2,
-    "0": 2,
-    "1": 2,
-    "2": 2
-  }
+    "1227": 4,
+    "0": 8,
+    "1": 8,
+    "2": 8,
+    "1079": 3,
+    "1221": 1,
+    "1034": 1,
+    "1033": 1,
+    "849": 2,
+    "1711": 4,
+    "1325": 276,
+    "2579": 50,
+    "1710": 14,
+    "1961": 900,
+    "1989": 7,
+    "4509": 6,
+    "1975": 60,
+    "2770": 760,
+    "4310": 6,
+    "4175": 6,
+    "2619": 80,
+    "2497": 4000,
+    "2499": 20,
+    "3305": 400,
+    "3258": 5,
+    "1228": 10,
+    "1082": 2,
+    "950": 1,
+    "741": 3,
+    "1021": 1,
+    "858": 1,
+    "797": 5,
+    "1301": 10,
+    "714": 17,
+    "793": 2,
+    "1311": 10,
+    "1321": 10,
+    "1331": 10,
+    "2807": 1,
+    "2768": 2,
+    "2761": 200,
+    "1341": 10,
+    "710": 8,
+    "717": 8,
+    "719": 21,
+    "711": 9,
+    "707": 35,
+    "759": 3,
+    "3223": 1,
+    "3353": 3,
+    "736": 4,
+    "761": 3,
+    "725": 3,
+    "718": 31,
+    "3224": 2,
+    "1729": 70,
+    "3148": 4,
+    "3225": 5,
+    "2413": 65,
+    "2424": 3,
+    "1492": 325,
+    "3359": 1,
+    "2036": 10,
+    "2818": 4,
+    "1830": 500,
+    "2421": 100,
+    "5329": 170,
+    "708": 9,
+    "732": 4,
+    "1895": 20,
+    "1924": 2,
+    "1932": 700,
+    "2881": 30,
+    "3235": 1,
+    "3152": 6,
+    "3182": 30,
+    "745": 1,
+    "777": 5,
+    "776": 5,
+    "779": 2,
+    "940": 9,
+    "778": 7,
+    "941": 6,
+    "729": 3,
+    "737": 3,
+    "709": 5,
+    "771": 4,
+    "772": 1,
+    "749": 2,
+    "1197": 1,
+    "770": 1,
+    "943": 1,
+    "947": 1,
+    "1072": 2,
+    "781": 1,
+    "1273": 1
+  },
+  "name": "mt2crack1",
+  "headEntry": 28,
+  "headFrameEntry": 0,
+  "signature": "",
+  "titleEntry": 0,
+  "welfare": {
+    "loginFund": {
+      "login_mark": 10,
+      "reward_masks": [
+        1,
+        1,
+        1
+      ],
+      "cur_reward": [
+        1,
+        1,
+        1
+      ],
+      "cur_buy_one": true,
+      "cur_buy_two": true
+    },
+    "monthCards": {
+      "0": {
+        "month_card_entry": 0,
+        "month_card_over_time": 1797475594,
+        "month_card_sign_time": 0
+      },
+      "1": {
+        "month_card_entry": 1,
+        "month_card_over_time": 1799462794,
+        "month_card_sign_time": 0
+      }
+    },
+    "dailyGifts": {
+      "0": 1,
+      "1": 1,
+      "2": 1,
+      "3": 1,
+      "4": 1,
+      "5": 3,
+      "6": 3,
+      "7": 3,
+      "8": 1,
+      "9": 3,
+      "10": 2,
+      "11": 1
+    },
+    "dailyGiftsReset": {
+      "0": "2026-12-10",
+      "1": "2026-12-10",
+      "2": "2026-12-10",
+      "3": "2026-12-10",
+      "4": "2026-W50",
+      "5": "2026-W50",
+      "6": "2026-W50",
+      "7": "2026-W50",
+      "8": "2026-12",
+      "9": "2026-12",
+      "10": "2026-12",
+      "11": "2026-12"
+    },
+    "funds": {
+      "0": {
+        "isOpen": 1,
+        "isBuy": 1,
+        "welfareNumber": 11,
+        "baseGot": [],
+        "buyGot": [],
+        "welfareGot": []
+      },
+      "1": {
+        "isOpen": 1,
+        "isBuy": 1,
+        "welfareNumber": 11,
+        "baseGot": [],
+        "buyGot": [],
+        "welfareGot": []
+      },
+      "2": {
+        "isOpen": 1,
+        "isBuy": 0,
+        "welfareNumber": 10,
+        "baseGot": [],
+        "buyGot": [],
+        "welfareGot": []
+      },
+      "3": {
+        "isOpen": 1,
+        "isBuy": 0,
+        "welfareNumber": 10,
+        "baseGot": [],
+        "buyGot": [],
+        "welfareGot": []
+      },
+      "4": {
+        "isOpen": 1,
+        "isBuy": 0,
+        "welfareNumber": 10,
+        "baseGot": [],
+        "buyGot": [],
+        "welfareGot": []
+      }
+    },
+    "customizing": {
+      "0": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "1": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "2": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "3": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "4": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "5": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "6": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "7": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "8": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "9": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "10": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "11": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "12": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "13": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "14": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "15": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "16": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "17": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "18": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "19": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "20": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "21": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "22": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "23": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "24": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "25": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "26": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "27": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "28": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "29": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "30": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "31": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "32": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "33": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      },
+      "34": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "index_list": []
+      }
+    },
+    "heroStar": {
+      "0": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "1": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "2": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "3": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "4": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "5": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "6": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "7": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      }
+    },
+    "heroQual": {
+      "0": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "1": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "2": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "3": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "4": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "5": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "6": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "7": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "8": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "9": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "10": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      },
+      "11": {
+        "buy_number": 0,
+        "buy_reward": 0,
+        "free_reward": 0
+      }
+    },
+    "lotteryGifts": {
+      "0": {
+        "buy_number": 1,
+        "buy_reward": 1
+      },
+      "1": {
+        "buy_number": 0,
+        "buy_reward": 0
+      },
+      "2": {
+        "buy_number": 0,
+        "buy_reward": 0
+      },
+      "3": {
+        "buy_number": 0,
+        "buy_reward": 0
+      },
+      "4": {
+        "buy_number": 0,
+        "buy_reward": 0
+      },
+      "5": {
+        "buy_number": 0,
+        "buy_reward": 0
+      }
+    },
+    "signIn": {
+      "count": 1,
+      "lastDate": "2026-12-10"
+    },
+    "dailyGiftsPendingClaim": {}
+  },
+  "home": {
+    "ore": 20000,
+    "wood": 20000,
+    "energy_core": 10000,
+    "relic_chip": 5000,
+    "buildings": {
+      "0": {
+        "type": 0,
+        "level": 1,
+        "build_entry": 0,
+        "state": 0,
+        "start_time": 0,
+        "duration_time": 0,
+        "endtime": 0,
+        "cells": [],
+        "buffer_id": -1,
+        "buffer_starttime": 0
+      },
+      "1": {
+        "type": 1,
+        "level": 1,
+        "build_entry": 0,
+        "state": 0,
+        "start_time": 0,
+        "duration_time": 0,
+        "endtime": 0,
+        "cells": [
+          {
+            "entry": -1,
+            "index": 0,
+            "cell_type": 0,
+            "user_id": -1,
+            "start_time": 0,
+            "duration_times": 0,
+            "scheme_entry": -1,
+            "head_frame_entry": 0,
+            "lock_type": 0,
+            "furture_cell_level": 1
+          },
+          {
+            "entry": -1,
+            "index": 1,
+            "cell_type": 1,
+            "user_id": -1,
+            "start_time": 0,
+            "duration_times": 0,
+            "scheme_entry": -1,
+            "head_frame_entry": 0,
+            "lock_type": 0,
+            "furture_cell_level": 1
+          },
+          {
+            "entry": -1,
+            "index": 2,
+            "cell_type": 2,
+            "user_id": -1,
+            "start_time": 0,
+            "duration_times": 0,
+            "scheme_entry": -1,
+            "head_frame_entry": 0,
+            "lock_type": 0,
+            "furture_cell_level": 1
+          }
+        ],
+        "buffer_id": -1,
+        "buffer_starttime": 0
+      },
+      "2": {
+        "type": 2,
+        "level": 1,
+        "build_entry": 0,
+        "state": 0,
+        "start_time": 0,
+        "duration_time": 0,
+        "endtime": 0,
+        "cells": [
+          {
+            "entry": -1,
+            "index": 0,
+            "cell_type": 0,
+            "user_id": -1,
+            "start_time": 0,
+            "duration_times": 0,
+            "scheme_entry": -1,
+            "head_frame_entry": 0,
+            "lock_type": 0,
+            "furture_cell_level": 1
+          },
+          {
+            "entry": -1,
+            "index": 1,
+            "cell_type": 1,
+            "user_id": -1,
+            "start_time": 0,
+            "duration_times": 0,
+            "scheme_entry": -1,
+            "head_frame_entry": 0,
+            "lock_type": 0,
+            "furture_cell_level": 1
+          },
+          {
+            "entry": -1,
+            "index": 2,
+            "cell_type": 2,
+            "user_id": -1,
+            "start_time": 0,
+            "duration_times": 0,
+            "scheme_entry": -1,
+            "head_frame_entry": 0,
+            "lock_type": 0,
+            "furture_cell_level": 1
+          }
+        ],
+        "buffer_id": -1,
+        "buffer_starttime": 0
+      },
+      "3": {
+        "type": 3,
+        "level": 0,
+        "build_entry": 0,
+        "state": 0,
+        "start_time": 0,
+        "duration_time": 0,
+        "endtime": 0,
+        "cells": [],
+        "buffer_id": -1,
+        "buffer_starttime": 0
+      },
+      "4": {
+        "type": 4,
+        "level": 0,
+        "build_entry": 0,
+        "state": 0,
+        "start_time": 0,
+        "duration_time": 0,
+        "endtime": 0,
+        "cells": [],
+        "buffer_id": -1,
+        "buffer_starttime": 0
+      },
+      "5": {
+        "type": 5,
+        "level": 0,
+        "build_entry": 0,
+        "state": 0,
+        "start_time": 0,
+        "duration_time": 0,
+        "endtime": 0,
+        "cells": [],
+        "buffer_id": -1,
+        "buffer_starttime": 0
+      }
+    },
+    "holy_seals": {},
+    "forge": {
+      "id": -1,
+      "end_time": 0,
+      "durability": 80,
+      "last_dur_update": 1796870790,
+      "used_items": []
+    }
+  },
+  "createTime": 1796867190,
+  "serverStartTime": 1796867190,
+  "sevenDayLoginDays": 1,
+  "limitGiftStates": {
+    "0": {
+      "startTime": 1796870730,
+      "continueTime": 43200,
+      "isBuyGift": 1,
+      "giftState": 2,
+      "process": 1
+    },
+    "74": {
+      "startTime": 1796870730,
+      "continueTime": 43200,
+      "isBuyGift": 1,
+      "giftState": 2,
+      "process": 10
+    },
+    "54": {
+      "startTime": 1796870730,
+      "continueTime": 43200,
+      "isBuyGift": 1,
+      "giftState": 2,
+      "process": 1
+    }
+  },
+  "limit_lottery": {
+    "entry": 2,
+    "end_time": 1797475531,
+    "progress": 10
+  },
+  "superLimitGiftStates": {
+    "1": {
+      "startTime": 1796870731,
+      "continueTime": 345600,
+      "isBuyGift": 1,
+      "giftState": 2,
+      "process": 1
+    },
+    "8": {
+      "startTime": 1796870731,
+      "continueTime": 345600,
+      "isBuyGift": 1,
+      "giftState": 2,
+      "process": 1
+    },
+    "15": {
+      "startTime": 1796870731,
+      "continueTime": 432000,
+      "isBuyGift": 1,
+      "giftState": 2,
+      "process": 1
+    },
+    "20": {
+      "startTime": 1796870731,
+      "continueTime": 432000,
+      "isBuyGift": 1,
+      "giftState": 2,
+      "process": 1
+    }
+  },
+  "txTigerState": {
+    "2110130025": {
+      "change_num": 5,
+      "get_num": 2,
+      "ticket_num": 5,
+      "act_idx": 0,
+      "lotterys": [
+        {
+          "type": 14,
+          "num": 3,
+          "entry": 3353
+        },
+        {
+          "type": 14,
+          "num": 3,
+          "entry": 2497
+        },
+        {
+          "type": 14,
+          "num": 3,
+          "entry": 1325
+        }
+      ]
+    }
+  },
+  "onlineGiftStartTime": 1796870496,
+  "quests": {
+    "claimed": [],
+    "progress": {}
+  },
+  "dailyQuests": {
+    "date": "2026-12-10",
+    "claimed": [],
+    "progress": {},
+    "activityScore": 0,
+    "activityClaimed": []
+  },
+  "achievements": {
+    "progress": {},
+    "claimed": []
+  },
+  "formations": {
+    "3": {
+      "type": 3,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "4": {
+      "type": 4,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "15": {
+      "type": 15,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "16": {
+      "type": 16,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "17": {
+      "type": 17,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "18": {
+      "type": 18,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "19": {
+      "type": 19,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "21": {
+      "type": 21,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "22": {
+      "type": 22,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "20": {
+      "type": 20,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "13": {
+      "type": 13,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "14": {
+      "type": 14,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "23": {
+      "type": 23,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "24": {
+      "type": 24,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "25": {
+      "type": 25,
+      "card_id": [
+        1001,
+        1002,
+        1003,
+        1004,
+        1006
+      ],
+      "captain_id": 1001
+    },
+    "0": {
+      "type": 0,
+      "card_id": [
+        1001,
+        1002,
+        1004,
+        1003,
+        1006
+      ],
+      "captain_id": 1001
+    }
+  },
+  "friends": [
+    {
+      "id": 20001,
+      "isGivePhyForceNow": false,
+      "givePhyForceTime": 0,
+      "acceptMinePhyForceTime": 1796885387,
+      "alreadyGivePhyForceToday": false,
+      "friend_type": 1,
+      "addedTime": 1796870910
+    },
+    {
+      "id": 20002,
+      "isGivePhyForceNow": false,
+      "givePhyForceTime": 0,
+      "acceptMinePhyForceTime": 1796885387,
+      "alreadyGivePhyForceToday": false,
+      "friend_type": 1,
+      "addedTime": 1796870910
+    },
+    {
+      "id": 20003,
+      "isGivePhyForceNow": false,
+      "givePhyForceTime": 0,
+      "acceptMinePhyForceTime": 1796885387,
+      "alreadyGivePhyForceToday": false,
+      "friend_type": 1,
+      "addedTime": 1796870910
+    },
+    {
+      "id": 20004,
+      "isGivePhyForceNow": false,
+      "givePhyForceTime": 0,
+      "acceptMinePhyForceTime": 1796885387,
+      "alreadyGivePhyForceToday": false,
+      "friend_type": 1,
+      "addedTime": 1796870910
+    },
+    {
+      "id": 20011,
+      "isGivePhyForceNow": false,
+      "givePhyForceTime": 0,
+      "acceptMinePhyForceTime": 1796885387,
+      "alreadyGivePhyForceToday": false,
+      "friend_type": 1,
+      "addedTime": 1796880798
+    },
+    {
+      "id": 20012,
+      "isGivePhyForceNow": false,
+      "givePhyForceTime": 0,
+      "acceptMinePhyForceTime": 1796885387,
+      "alreadyGivePhyForceToday": false,
+      "friend_type": 1,
+      "addedTime": 1796881787
+    }
+  ],
+  "friendReqs": [],
+  "remainPhyForceAccept": 14,
+  "guild": {
+    "guild_id": 50002,
+    "position": 0,
+    "contribution": 0,
+    "contribution_of_day": 100,
+    "contribute_times": 1,
+    "gold_contribute_of_day": 10000,
+    "token_contribute_of_day": 0,
+    "guild_coin": 900,
+    "refresh_shop_times": 1,
+    "tech": 0,
+    "bufftimes": 0,
+    "next_guild_id": 60002,
+    "custom_guilds": {},
+    "npc_overrides": {},
+    "contribute_records": [
+      {
+        "user_id": 10001,
+        "operTime": 1796885426,
+        "name": "mt2crack1",
+        "operType": 0,
+        "costValue": 10000,
+        "rewardValue": 100
+      }
+    ],
+    "coin_shop_bought": {
+      "0": 2
+    },
+    "applications": []
+  },
+  "mails": [
+    {
+      "is_sys": true,
+      "mail_id": 100001,
+      "sender": {
+        "id": 0,
+        "name": "MT2系统",
+        "head_entry": 1,
+        "head_frame_entry": 0
+      },
+      "content": "欢迎来到我叫MT2私服！送上新人启动礼包：金币50000、符石500、扫荡券20张，祝您冒险愉快！",
+      "send_time": 1796870913,
+      "is_readed": true,
+      "already_pick": true,
+      "sysMailType": 2,
+      "combat_record_id": 0,
+      "valid_time": 30,
+      "is_whole": true,
+      "affixList": [
+        {
+          "type": 3,
+          "value": 0,
+          "count": 50000,
+          "level": 1,
+          "arg": 0
+        },
+        {
+          "type": 4,
+          "value": 0,
+          "count": 500,
+          "level": 1,
+          "arg": 0
+        },
+        {
+          "type": 14,
+          "value": 936,
+          "count": 20,
+          "level": 1,
+          "arg": 0
+        }
+      ]
+    },
+    {
+      "is_sys": true,
+      "mail_id": 100002,
+      "sender": {
+        "id": 0,
+        "name": "旅馆老板娘",
+        "head_entry": 6,
+        "head_frame_entry": 0
+      },
+      "content": "冒险途中记得补充体力，为您准备了60点体力与3张小体力卡！",
+      "send_time": 1796872713,
+      "is_readed": true,
+      "already_pick": true,
+      "sysMailType": 2,
+      "combat_record_id": 0,
+      "valid_time": 30,
+      "is_whole": true,
+      "affixList": [
+        {
+          "type": 9,
+          "value": 0,
+          "count": 60,
+          "level": 1,
+          "arg": 0
+        },
+        {
+          "type": 14,
+          "value": 2422,
+          "count": 3,
+          "level": 1,
+          "arg": 0
+        }
+      ]
+    },
+    {
+      "is_sys": true,
+      "mail_id": 100003,
+      "sender": {
+        "id": 0,
+        "name": "艾泽拉斯议会",
+        "head_entry": 4,
+        "head_frame_entry": 0
+      },
+      "content": "服务器日常维护顺利完成，当前所有副本、抽卡、好友与邮件功能均可正常体验。",
+      "send_time": 1796873913,
+      "is_readed": false,
+      "already_pick": true,
+      "sysMailType": 0,
+      "combat_record_id": 0,
+      "valid_time": 30,
+      "is_whole": true,
+      "affixList": []
+    }
+  ],
+  "settledOrders": [
+    "2067007001",
+    "locojoy.immt.d.chs.6|1796867190",
+    "locojoy.wechat.level.3|1796867190",
+    "locojoy.wechat.duplicate.3|1796867190",
+    "locojoy.wechat.fund.sign.in.2|1796867190",
+    "ORD|locojoy.immt.d.chs.2|1|1796894806212|7"
+  ],
+  "chargedProducts": [
+    "locojoy.immt.d.chs.6",
+    "locojoy.wechat.level.3",
+    "locojoy.wechat.duplicate.3",
+    "locojoy.wechat.fund.sign.in.2",
+    "locojoy.wechat.charge.month.3",
+    "locojoy.wechat.zhanling.98",
+    "locojoy.immt.d.chs.2"
+  ],
+  "vipExp": 196080,
+  "totalRechargeYuan": 19608,
+  "totalRechargeCount": 21,
+  "rechargeHistory": [
+    {
+      "time": 1796875345,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 12960,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796885721,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796886963,
+      "goodsId": "locojoy.wechat.level.3",
+      "yuan": 98,
+      "stone": 980,
+      "vipExp": 980
+    },
+    {
+      "time": 1796886969,
+      "goodsId": "locojoy.wechat.duplicate.3",
+      "yuan": 98,
+      "stone": 980,
+      "vipExp": 980
+    },
+    {
+      "time": 1796886980,
+      "goodsId": "locojoy.wechat.fund.sign.in.2",
+      "yuan": 198,
+      "stone": 1980,
+      "vipExp": 1980
+    },
+    {
+      "time": 1796888747,
+      "goodsId": "locojoy.wechat.charge.month.3",
+      "yuan": 1998,
+      "stone": 0,
+      "vipExp": 19980
+    },
+    {
+      "time": 1796888977,
+      "goodsId": "locojoy.wechat.charge.month.3",
+      "yuan": 1998,
+      "stone": 0,
+      "vipExp": 19980
+    },
+    {
+      "time": 1796889001,
+      "goodsId": "locojoy.wechat.charge.month.3",
+      "yuan": 1998,
+      "stone": 0,
+      "vipExp": 19980
+    },
+    {
+      "time": 1796889026,
+      "goodsId": "locojoy.wechat.charge.month.3",
+      "yuan": 1998,
+      "stone": 0,
+      "vipExp": 19980
+    },
+    {
+      "time": 1796889392,
+      "goodsId": "locojoy.wechat.charge.month.3",
+      "yuan": 1998,
+      "stone": 0,
+      "vipExp": 19980
+    },
+    {
+      "time": 1796890003,
+      "goodsId": "locojoy.wechat.charge.month.3",
+      "yuan": 1998,
+      "stone": 0,
+      "vipExp": 19980
+    },
+    {
+      "time": 1796890564,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796890567,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796890568,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796890570,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796890572,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796890603,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796890605,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796890613,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796890615,
+      "goodsId": "locojoy.immt.d.chs.6",
+      "yuan": 648,
+      "stone": 6480,
+      "vipExp": 6480
+    },
+    {
+      "time": 1796891854,
+      "goodsId": "locojoy.wechat.zhanling.98",
+      "yuan": 98,
+      "stone": 1,
+      "vipExp": 980
+    },
+    {
+      "time": 1796894806,
+      "goodsId": "locojoy.immt.d.chs.2",
+      "yuan": 30,
+      "stone": 600,
+      "vipExp": 300
+    }
+  ],
+  "firstChargeTime": 1796875286,
+  "txUserRoulette": {
+    "2104151644": [
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "261223039": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "txCornucopiaStep": {},
+  "skillPoint": 0,
+  "void": {
+    "trench_entry": 0,
+    "battle_entry": 0,
+    "attack_times": 3,
+    "revive_gold_times": 0,
+    "revive_stone_times": 0,
+    "reward_flag": true,
+    "record": 0,
+    "stage": 0,
+    "smash_time": 0,
+    "rush_list": [
+      {
+        "entry": 0,
+        "level": 50,
+        "time": 1796892587,
+        "attack_times": 3,
+        "state": 0
+      },
+      {
+        "entry": 1,
+        "level": 60,
+        "time": 1796892587,
+        "attack_times": 3,
+        "state": 0
+      },
+      {
+        "entry": 2,
+        "level": 70,
+        "time": 1796892587,
+        "attack_times": 3,
+        "state": 0
+      }
+    ]
+  },
+  "outland_coin": 2920,
+  "courage": 50,
+  "pvp": {
+    "arena": {
+      "selfOrder": 14,
+      "bestOrder": 14,
+      "attackCount": 13,
+      "totalFreeAttackCount": 5,
+      "buyAttackCount": 2,
+      "remainAttackTime": 0,
+      "score": 5000,
+      "history": [
+        {
+          "target_name": "炮姐雷霆怒",
+          "level": 24,
+          "head_entry": 1,
+          "head_frame_entry": 0,
+          "combat_time": 1796885428,
+          "order_change": 0,
+          "is_attacker": true,
+          "cur_order": 14,
+          "self_card_list": [],
+          "oth_card_list": [],
+          "target_id": 30014
+        },
+        {
+          "target_name": "炮姐雷霆怒",
+          "level": 24,
+          "head_entry": 1,
+          "head_frame_entry": 0,
+          "combat_time": 1796885387,
+          "order_change": 1,
+          "is_attacker": true,
+          "cur_order": 14,
+          "self_card_list": [],
+          "oth_card_list": [],
+          "target_id": 30014
+        }
+      ],
+      "shop": [
+        {
+          "slot": 0,
+          "entry": 1301,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 100,
+          "buyLimit": 5
+        },
+        {
+          "slot": 1,
+          "entry": 1302,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 150,
+          "buyLimit": 5
+        },
+        {
+          "slot": 2,
+          "entry": 1303,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 200,
+          "buyLimit": 5
+        },
+        {
+          "slot": 3,
+          "entry": 1304,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 250,
+          "buyLimit": 5
+        },
+        {
+          "slot": 4,
+          "entry": 1305,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 300,
+          "buyLimit": 5
+        },
+        {
+          "slot": 5,
+          "entry": 1306,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 350,
+          "buyLimit": 5
+        }
+      ],
+      "shopRefreshCount": 2,
+      "lastTargetId": 30014,
+      "lastTargetOrder": 14
+    },
+    "lol_arena": {
+      "selfOrder": 14,
+      "bestOrder": 14,
+      "attackCount": 13,
+      "totalFreeAttackCount": 5,
+      "buyAttackCount": 2,
+      "remainAttackTime": 0,
+      "score": 5040,
+      "formation": {
+        "card_id": [
+          1001,
+          1002,
+          1003,
+          1004
+        ],
+        "captain_id": 1001
+      },
+      "disabled_cards": [],
+      "history": [
+        {
+          "target_name": "炮姐雷霆怒",
+          "level": 24,
+          "head_entry": 1,
+          "head_frame_entry": 0,
+          "combat_time": 1796885429,
+          "order_change": 0,
+          "is_attacker": true,
+          "cur_order": 14,
+          "self_card_list": [],
+          "oth_card_list": [],
+          "target_id": 30014
+        },
+        {
+          "target_name": "炮姐雷霆怒",
+          "level": 24,
+          "head_entry": 1,
+          "head_frame_entry": 0,
+          "combat_time": 1796885389,
+          "order_change": 1,
+          "is_attacker": true,
+          "cur_order": 14,
+          "self_card_list": [],
+          "oth_card_list": [],
+          "target_id": 30014
+        }
+      ],
+      "shop": [
+        {
+          "slot": 0,
+          "entry": 1311,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 100,
+          "buyLimit": 5
+        },
+        {
+          "slot": 1,
+          "entry": 1312,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 150,
+          "buyLimit": 5
+        },
+        {
+          "slot": 2,
+          "entry": 1313,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 200,
+          "buyLimit": 5
+        },
+        {
+          "slot": 3,
+          "entry": 1314,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 250,
+          "buyLimit": 5
+        },
+        {
+          "slot": 4,
+          "entry": 1315,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 300,
+          "buyLimit": 5
+        },
+        {
+          "slot": 5,
+          "entry": 1316,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 350,
+          "buyLimit": 5
+        }
+      ],
+      "shopRefreshCount": 2,
+      "lastTargetId": 30014,
+      "lastTargetOrder": 14
+    },
+    "cross_arena": {
+      "score": 4800,
+      "shop": [
+        {
+          "slot": 0,
+          "entry": 1321,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 100,
+          "buyLimit": 5
+        },
+        {
+          "slot": 1,
+          "entry": 1322,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 150,
+          "buyLimit": 5
+        },
+        {
+          "slot": 2,
+          "entry": 1323,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 200,
+          "buyLimit": 5
+        },
+        {
+          "slot": 3,
+          "entry": 1324,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 250,
+          "buyLimit": 5
+        },
+        {
+          "slot": 4,
+          "entry": 1325,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 300,
+          "buyLimit": 5
+        },
+        {
+          "slot": 5,
+          "entry": 1326,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 350,
+          "buyLimit": 5
+        }
+      ],
+      "shopRefreshCount": 2
+    },
+    "world_boss": {
+      "entry": 1,
+      "level": 60,
+      "maxLife": 50000000,
+      "curLife": 42000000,
+      "myDamage": 0,
+      "attTimes": 5,
+      "buyTimes": 0,
+      "attStrengthTimes": 1,
+      "criStrengthTimes": 0,
+      "pickRewardFlag": false,
+      "rebornInterval": 0,
+      "courage": 1000
+    },
+    "brawl": {
+      "score": 1200,
+      "ranking": 12,
+      "buy_times": 0,
+      "left_challenge_times": 5,
+      "is_promote": false,
+      "promotion_reward_flag": 1,
+      "is_choose_cards": true,
+      "pet": 0,
+      "formation": [
+        0,
+        1,
+        3,
+        6
+      ],
+      "defend_pet": 0,
+      "defend_formation": [
+        0,
+        1,
+        3,
+        6
+      ],
+      "battle_card": [
+        0,
+        1,
+        3,
+        6
+      ],
+      "guess_card_entry": [
+        0,
+        1
+      ],
+      "fighting_spirits": [
+        {
+          "season_start_time": 1700000000,
+          "id": 1,
+          "entry": 101,
+          "use_flag": 1
+        }
+      ],
+      "combat_logs": [],
+      "lastTargetIndex": 0
+    },
+    "chamship": {
+      "status": 4,
+      "signed_up": true,
+      "remainTimes": 5,
+      "winTargets": 0,
+      "floor": 1,
+      "targetIdx": 0,
+      "roundIdx": 0,
+      "totalWin": 0,
+      "badge": 950,
+      "cardPosList": [
+        {
+          "cardIds": [
+            1001,
+            1002,
+            1003,
+            1004
+          ],
+          "petEntry": 0
+        }
+      ],
+      "targetStatuses": {},
+      "goalStatuses": {
+        "1": 2,
+        "2": 0
+      },
+      "records": [],
+      "shop": [
+        {
+          "slot": 0,
+          "entry": 1331,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 100,
+          "buyLimit": 5
+        },
+        {
+          "slot": 1,
+          "entry": 1332,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 150,
+          "buyLimit": 5
+        },
+        {
+          "slot": 2,
+          "entry": 1333,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 200,
+          "buyLimit": 5
+        },
+        {
+          "slot": 3,
+          "entry": 1334,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 250,
+          "buyLimit": 5
+        },
+        {
+          "slot": 4,
+          "entry": 1335,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 300,
+          "buyLimit": 5
+        },
+        {
+          "slot": 5,
+          "entry": 1336,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 350,
+          "buyLimit": 5
+        }
+      ],
+      "shopRefreshCount": 2
+    },
+    "campwar": {
+      "season_id": 1,
+      "season_entry": 1,
+      "war_defier_count": 5,
+      "buy_ticket_count": 0,
+      "win_boxs_process": 0,
+      "week_reward_mark": 2,
+      "war_defier_scroe": 1500,
+      "rank": 12,
+      "stone": 900,
+      "attack_formation": [
+        {
+          "fighter": [
+            0,
+            1,
+            3,
+            6
+          ],
+          "pet": 0
+        }
+      ],
+      "defend_formation": [
+        {
+          "fighter": [
+            0,
+            1,
+            3,
+            6
+          ],
+          "pet": 0
+        }
+      ],
+      "history": [],
+      "shop": [
+        {
+          "slot": 0,
+          "entry": 1341,
+          "stackCount": 5,
+          "buyCount": 2,
+          "cost": 100,
+          "buyLimit": 5
+        },
+        {
+          "slot": 1,
+          "entry": 1342,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 150,
+          "buyLimit": 5
+        },
+        {
+          "slot": 2,
+          "entry": 1343,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 200,
+          "buyLimit": 5
+        },
+        {
+          "slot": 3,
+          "entry": 1344,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 250,
+          "buyLimit": 5
+        },
+        {
+          "slot": 4,
+          "entry": 1345,
+          "stackCount": 5,
+          "buyCount": 0,
+          "cost": 300,
+          "buyLimit": 5
+        },
+        {
+          "slot": 5,
+          "entry": 1346,
+          "stackCount": 10,
+          "buyCount": 0,
+          "cost": 350,
+          "buyLimit": 5
+        }
+      ],
+      "lastTargetIndex": 0
+    }
+  },
+  "outland": {
+    "remain_times": 3,
+    "buy_times_count": 0,
+    "max_buy_times_count": 5,
+    "ticket_num": 2,
+    "smash_times": 3,
+    "guild_contribution": 1000,
+    "cur_entry": 0,
+    "cur_map_entry": 0,
+    "discovery_points": [
+      0,
+      1,
+      2
+    ],
+    "shop_refresh_count": 2,
+    "shop_items": [
+      {
+        "slot": 0,
+        "entry": 0,
+        "goods_entry": 793,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1290,
+        "buyLimit": 1
+      },
+      {
+        "slot": 1,
+        "entry": 1,
+        "goods_entry": 797,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1290,
+        "buyLimit": 1
+      },
+      {
+        "slot": 2,
+        "entry": 2,
+        "goods_entry": 792,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1290,
+        "buyLimit": 1
+      },
+      {
+        "slot": 3,
+        "entry": 3,
+        "goods_entry": 795,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1290,
+        "buyLimit": 1
+      },
+      {
+        "slot": 4,
+        "entry": 4,
+        "goods_entry": 796,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1290,
+        "buyLimit": 1
+      },
+      {
+        "slot": 5,
+        "entry": 5,
+        "goods_entry": 794,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1290,
+        "buyLimit": 1
+      },
+      {
+        "slot": 6,
+        "entry": 6,
+        "goods_entry": 812,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1290,
+        "buyLimit": 1
+      },
+      {
+        "slot": 7,
+        "entry": 7,
+        "goods_entry": 956,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1290,
+        "buyLimit": 1
+      }
+    ],
+    "floors": {
+      "0": {
+        "is_pass": false,
+        "remain": 1,
+        "clear_box_reward": true,
+        "boss_killed": false,
+        "common_reward": 2,
+        "perfect_reward": 2,
+        "damage": 0,
+        "buffs": [],
+        "events": [
+          {
+            "entry": 3,
+            "point": 10,
+            "state": 0
+          },
+          {
+            "entry": 10,
+            "point": 20,
+            "state": 0
+          }
+        ]
+      },
+      "1": {
+        "is_pass": false,
+        "remain": 1,
+        "clear_box_reward": false,
+        "boss_killed": false,
+        "common_reward": 0,
+        "perfect_reward": 0,
+        "damage": 0,
+        "buffs": [],
+        "events": [
+          {
+            "entry": 3,
+            "point": 10,
+            "state": 0
+          },
+          {
+            "entry": 10,
+            "point": 20,
+            "state": 0
+          }
+        ]
+      }
+    }
+  },
+  "goblinShop": {
+    "items": [
+      {
+        "slot": 0,
+        "entry": 3,
+        "stackCount": 3,
+        "buyCount": 0,
+        "cost": 150,
+        "buyLimit": 5
+      },
+      {
+        "slot": 1,
+        "entry": 29,
+        "stackCount": 3,
+        "buyCount": 0,
+        "cost": 150,
+        "buyLimit": 5
+      },
+      {
+        "slot": 2,
+        "entry": 674,
+        "stackCount": 10,
+        "buyCount": 0,
+        "cost": 200,
+        "buyLimit": 2
+      },
+      {
+        "slot": 3,
+        "entry": 47,
+        "stackCount": 4,
+        "buyCount": 0,
+        "cost": 80,
+        "buyLimit": 3
+      },
+      {
+        "slot": 4,
+        "entry": 58,
+        "stackCount": 4,
+        "buyCount": 0,
+        "cost": 80,
+        "buyLimit": 3
+      },
+      {
+        "slot": 5,
+        "entry": 75,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 7000,
+        "buyLimit": 3
+      },
+      {
+        "slot": 6,
+        "entry": 93,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 1400,
+        "buyLimit": 3
+      },
+      {
+        "slot": 7,
+        "entry": 521,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 60,
+        "buyLimit": 3
+      },
+      {
+        "slot": 8,
+        "entry": 40,
+        "stackCount": 2,
+        "buyCount": 0,
+        "cost": 70,
+        "buyLimit": 3
+      }
+    ],
+    "refreshCount": 23,
+    "fixed": true
+  },
+  "currencyShop": {
+    "items": [
+      {
+        "slot": 0,
+        "entry": 0,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 999999,
+        "buyLimit": 1
+      },
+      {
+        "slot": 1,
+        "entry": 1,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 999999,
+        "buyLimit": 1
+      },
+      {
+        "slot": 2,
+        "entry": 2,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 999999,
+        "buyLimit": 1
+      },
+      {
+        "slot": 3,
+        "entry": 3,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 999999,
+        "buyLimit": 1
+      },
+      {
+        "slot": 4,
+        "entry": 4,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 999999,
+        "buyLimit": 1
+      },
+      {
+        "slot": 5,
+        "entry": 5,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 999999,
+        "buyLimit": 1
+      },
+      {
+        "slot": 6,
+        "entry": 6,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 999999,
+        "buyLimit": 1
+      },
+      {
+        "slot": 7,
+        "entry": 7,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 999999,
+        "buyLimit": 1
+      }
+    ],
+    "refreshCount": 0
+  },
+  "pets": {},
+  "ancient_beach": {
+    "state": 1,
+    "entry": 0,
+    "hasApply": false,
+    "startTime": 1796885331,
+    "lastChangeStateTime": 1796885391,
+    "selfFormation": [
+      1001,
+      1002,
+      1003,
+      1004,
+      1005
+    ],
+    "groupId": 1,
+    "groupPos": 0,
+    "isAttacker": true,
+    "isDefeatedInMatch1": false,
+    "isDefeatedInMatch2": false,
+    "isDefeatedInMatch3": false,
+    "alreadyAttackInMatch3": false,
+    "boss1Hp": 778720,
+    "boss2Hp": 778720,
+    "boss3Hp": 746400,
+    "rewardList": [],
+    "enemyDefeated": {
+      "1": [],
+      "2": [],
+      "3": []
+    },
+    "combatRecords": []
+  },
+  "endless": {
+    "isStarted": false,
+    "floor": 1,
+    "remainTimes": 3,
+    "historyTopFloor": 1,
+    "historyTopRank": 1,
+    "dailyRank": 1,
+    "rewardFloor": 0,
+    "smashIndex": 0,
+    "buffList": [
+      {
+        "type": 0,
+        "value": 0
+      },
+      {
+        "type": 1,
+        "value": 0
+      },
+      {
+        "type": 2,
+        "value": 0
+      }
+    ],
+    "newBuffList": [],
+    "usedCardList": [],
+    "monsterList": [
+      {
+        "type": 0,
+        "entry": 0
+      },
+      {
+        "type": 1,
+        "entry": 0
+      },
+      {
+        "type": 2,
+        "entry": 0
+      }
+    ]
+  },
+  "throne": {
+    "phase": 2,
+    "chosen_guard_boss": 0,
+    "guard_entries": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "throne_entries": [
+      6,
+      7,
+      8,
+      9
+    ],
+    "guard_formations": {},
+    "throne_formations": {},
+    "guard_hurt": {},
+    "throne_hurt": {},
+    "throne_left_times": {
+      "6": 3,
+      "7": 3,
+      "8": 3,
+      "9": 3
+    },
+    "guesses": [],
+    "last_combat": {
+      "battle_type": 0,
+      "boss_entry": 0,
+      "formation_index": 0
+    }
+  },
+  "courageShop": {
+    "items": [
+      {
+        "slot": 0,
+        "entry": 109,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 80000,
+        "buyLimit": 1
+      },
+      {
+        "slot": 1,
+        "entry": 105,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 80000,
+        "buyLimit": 1
+      },
+      {
+        "slot": 2,
+        "entry": 427,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 25,
+        "buyLimit": 1
+      },
+      {
+        "slot": 3,
+        "entry": 366,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 80,
+        "buyLimit": 1
+      },
+      {
+        "slot": 4,
+        "entry": 407,
+        "stackCount": 3,
+        "buyCount": 0,
+        "cost": 50,
+        "buyLimit": 1
+      },
+      {
+        "slot": 5,
+        "entry": 408,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 10,
+        "buyLimit": 1
+      },
+      {
+        "slot": 6,
+        "entry": 2,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 2000,
+        "buyLimit": 1
+      },
+      {
+        "slot": 7,
+        "entry": 12,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 2000,
+        "buyLimit": 1
+      },
+      {
+        "slot": 8,
+        "entry": 16,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 2000,
+        "buyLimit": 1
+      },
+      {
+        "slot": 9,
+        "entry": 78,
+        "stackCount": 2,
+        "buyCount": 0,
+        "cost": 6000,
+        "buyLimit": 1
+      }
+    ],
+    "refreshCount": 20,
+    "fixed": false
+  },
+  "secretShop": {
+    "items": [
+      {
+        "slot": 0,
+        "entry": 16,
+        "stackCount": 5,
+        "buyCount": 0,
+        "cost": 250,
+        "buyLimit": 5
+      },
+      {
+        "slot": 1,
+        "entry": 37,
+        "stackCount": 5,
+        "buyCount": 0,
+        "cost": 250,
+        "buyLimit": 5
+      },
+      {
+        "slot": 2,
+        "entry": 46,
+        "stackCount": 4,
+        "buyCount": 0,
+        "cost": 80,
+        "buyLimit": 3
+      },
+      {
+        "slot": 3,
+        "entry": 50,
+        "stackCount": 4,
+        "buyCount": 0,
+        "cost": 80,
+        "buyLimit": 3
+      },
+      {
+        "slot": 4,
+        "entry": 55,
+        "stackCount": 4,
+        "buyCount": 0,
+        "cost": 80,
+        "buyLimit": 3
+      },
+      {
+        "slot": 5,
+        "entry": 57,
+        "stackCount": 4,
+        "buyCount": 0,
+        "cost": 80,
+        "buyLimit": 3
+      },
+      {
+        "slot": 6,
+        "entry": 441,
+        "stackCount": 1,
+        "buyCount": 0,
+        "cost": 180,
+        "buyLimit": 3
+      },
+      {
+        "slot": 7,
+        "entry": 41,
+        "stackCount": 2,
+        "buyCount": 0,
+        "cost": 130,
+        "buyLimit": 3
+      }
+    ],
+    "refreshCount": 20,
+    "fixed": false
+  },
+  "continueCharge": {
+    "count": 0,
+    "claimed": []
+  },
+  "totalStoneConsumed": 19880,
+  "dailyStoneConsumedDate": "2026-12-10",
+  "dailyStoneConsumed": 19880,
+  "dailyRechargeDate": "2026-12-10",
+  "dailyRechargeYuan": 17918,
+  "phyForceBuyDate": "2026-12-10",
+  "phyForceBuyTimes": 0,
+  "txActClaimed": {
+    "6830_4299": true,
+    "6830_4300": true
+  },
+  "vipShopBought": {
+    "0": 2
+  },
+  "warOrderPayState": 2,
+  "warOrderScore": 700,
+  "eliteProgress": 0,
+  "elitePassed": {},
+  "eliteUsedToday": {},
+  "dupBuyTimes": {},
+  "eliteDailyDate": "2026-12-10"
 }

@@ -175,7 +175,7 @@ class WelfareTests(unittest.TestCase):
         r = codec.FastBufReader(resp.payload)
         self.assertEqual(r.i32(), 0)  # result
         self.assertEqual(r.i32(), 1)  # gift_entry
-        self.assertEqual(r.i32(), 1)  # gift_count
+        self.assertEqual(r.i32(), 0)  # gift_count (剩余可购次数=0)
         # BattleReward
         _gold = r.i64(); _exp = r.u32(); _courage = r.u32()
         for _ in range(4):
@@ -378,6 +378,81 @@ class WelfareTests(unittest.TestCase):
         battle_data.PROGRESS_STATE['welfare']['dailyGifts']['0'] = 1
         welfare_data.build_s2c_user_daily_gift_info()
         self.assertEqual(battle_data.PROGRESS_STATE['welfare']['dailyGifts']['0'], 0)
+
+    def test_all_welfare_purchases_and_month_gift_zero_count(self):
+        """全量测试福利页面所有购买项：每月礼包 4880(gift_count=0)不断连、5种基金/签到基金/月卡周卡/私人定制/英雄礼包/超级召唤/累充返利全部正常。"""
+        # 1) 复现真机 4880 抓包：gift_entry=11(每月礼包 locojoy.wechat.charge.month.3), gift_count=0
+        req_m11 = _session_bytes() + codec.FastBufWriter().i32(11).i32(0).getvalue()
+        resp_m11 = codec.parse_frame(welfare_data.build_s2c_req_user_daily_gift(req_m11))
+        self.assertEqual(resp_m11.opcode, 4881)
+        r_m11 = codec.FastBufReader(resp_m11.payload)
+        self.assertEqual(r_m11.i32(), 0)   # result == 0 (非 1=ReLogin)
+        self.assertEqual(r_m11.i32(), 11)  # gift_entry
+        self.assertEqual(r_m11.i32(), 0)   # gift_count (剩余可购次数=0，触发 sellOutPanel)
+        self.assertEqual(battle_data.PROGRESS_STATE['items'].get('2499'), 10)
+        self.assertEqual(battle_data.PROGRESS_STATE['items'].get('3305'), 200)
+
+        # 超限重复领取返回 result=5 (OpResult_Err)，绝不返回 1 (OpResult_ReLogin)
+        resp_m11_dup = codec.parse_frame(welfare_data.build_s2c_req_user_daily_gift(req_m11))
+        self.assertEqual(codec.FastBufReader(resp_m11_dup.payload).i32(), 5)
+
+        # 2) 日/周/月礼包全档位：先 1061 直购再紧接 4880(gift_count=0) 核销，均返回 result=0（不提示业务繁忙）且不重复发奖
+        for eid, cfg in sorted(welfare_data.DAILY_GIFTS.items()):
+            pid = cfg.get('productid', '')
+            if not pid or pid == '-1' or eid == 11:
+                continue
+            tx = codec.FastBufWriter().i64(10001).i32(1).i32(1).string('').string(f'{pid}|1796867190').getvalue()
+            f_tx = codec.parse_frame(battle_data.build_s2c_query_tx_balance(tx))
+            self.assertEqual(f_tx.opcode, 1062)
+            self.assertEqual(battle_data.PROGRESS_STATE['welfare']['dailyGifts'].get(str(eid)), 1)
+            before_stone_claim = battle_data.PROGRESS_STATE['stone']
+            req_claim = _session_bytes() + codec.FastBufWriter().i32(eid).i32(0).getvalue()
+            f_claim = codec.parse_frame(welfare_data.build_s2c_req_user_daily_gift(req_claim))
+            self.assertEqual(f_claim.opcode, 4881)
+            r_claim = codec.FastBufReader(f_claim.payload)
+            self.assertEqual(r_claim.i32(), 0)
+            self.assertEqual(r_claim.i32(), eid)
+            self.assertEqual(r_claim.i32(), max(0, int(cfg['max_sell_count']) - 1))  # 剩余可购次数
+            self.assertEqual(battle_data.PROGRESS_STATE['stone'], before_stone_claim)
+
+        # 3) 5 种成长基金 (level/duplicate/elite/dark/dark.elite) 全部通过 1061 激活
+        for ftype, cfg in sorted(welfare_data.FUND_BUY_COMMON.items()):
+            pid = cfg['productid']
+            tx = codec.FastBufWriter().i64(10001).i32(1).i32(1).string('').string(f'{pid}|1796867190').getvalue()
+            battle_data.build_s2c_query_tx_balance(tx)
+            self.assertEqual(welfare_data._ensure_fund_state(ftype)['isBuy'], 1)
+            f4727 = codec.parse_frame(welfare_data.build_s2c_get_fund_state())
+            self.assertEqual(f4727.opcode, 4727)
+
+        # 4) 签到基金 (sign.in.1 / .2) 通过 1061 解锁
+        for eid, cfg in sorted(welfare_data.LOGIN_FUND_BUY.items()):
+            tx = codec.FastBufWriter().i64(10001).i32(1).i32(1).string('').string(f"{cfg['productid']}|1796867190").getvalue()
+            battle_data.build_s2c_query_tx_balance(tx)
+        lf = battle_data.PROGRESS_STATE['welfare']['loginFund']
+        self.assertTrue(lf['cur_buy_one'])
+        self.assertTrue(lf['cur_buy_two'])
+
+        # 5) 周卡/月卡 (new.week.1 / new.month.1) 通过 1061 购买并可领每日奖励
+        for eid, cfg in sorted(welfare_data.MONTH_CARDS.items()):
+            tx = codec.FastBufWriter().i64(10001).i32(1).i32(1).string('').string(f"{cfg['productid']}|1796867190").getvalue()
+            battle_data.build_s2c_query_tx_balance(tx)
+            f_mc = codec.parse_frame(welfare_data.build_s2c_req_month_card_daily_reward(_session_bytes() + codec.FastBufWriter().i32(eid).getvalue()))
+            self.assertEqual(f_mc.opcode, 4867)
+            self.assertEqual(codec.FastBufReader(f_mc.payload).i32(), 0)
+
+        # 6) 私人定制、英雄星级/品质礼包、超级召唤礼包通过 1061 购买与领奖均不断连
+        for pid in ('locojoy.wechat.customized.6', 'locojoy.wechat.cardStar.128', 'locojoy.wechat.cardQlty.30', 'locojoy.wechat.lottery.68'):
+            if pid in battle_data.PAY_PRODUCTS:
+                tx = codec.FastBufWriter().i64(10001).i32(1).i32(1).string('').string(f'{pid}|1796867190').getvalue()
+                f_tx = codec.parse_frame(battle_data.build_s2c_query_tx_balance(tx))
+                self.assertEqual(f_tx.opcode, 1062)
+                self.assertEqual(codec.FastBufReader(f_tx.payload).i32(), 0)
+
+        # 7) 累充返利查询与领奖
+        battle_data.PROGRESS_STATE['totalRechargeYuan'] = 100
+        f_heap = codec.parse_frame(welfare_data.build_s2c_req_user_charge_heap())
+        self.assertEqual(f_heap.opcode, 4931)
+        self.assertEqual(codec.FastBufReader(f_heap.payload).i32(), 0)
 
 
 if __name__ == '__main__':
