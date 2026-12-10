@@ -48,3 +48,17 @@ tar -xzf assets_archive/LocalCache.tar.gz -C D:\MT2\downloaded-resources\files
 - 游戏实际走 HTTP POST `/ransmit.cgi?serverId=...&userid=...` Base64 帧，非 WS `/proxy`。
 - `Settings.txt` 已通过 `tools/set_server.py` 指向内网调试服务端，本地测试时配合 `adb` 与 `SplashActivity` 冷启动。
 - 客户端 `GameSDK.login()` 与 `GameSDK.pay()` 均已通过 `tools/` 脚本补丁直通 Unity 回调，不再卡死在失效的乐动卓游官方网关。
+
+## 代码与业务逻辑文档（2026-12-10）
+
+按当前服务端路由和模块实现新增 [`docs/当前实现与业务逻辑.md`](docs/当前实现与业务逻辑.md)，整理 HTTP/WS 入口差异、opcode 分发、业务模块、配置表/资源路径和存档边界。
+
+代码对照补充：当前玩家标识仍固定 `userid=10001`；玩家状态已由 `server/player_store.py` 持久化到 `server/data/mt2.sqlite3`，旧 `save_10001.json` 首次导入后保留为 `.pre_sqlite.bak`。普通副本结束应答固定 `passed=True`，并未在服务端复算战斗或校验伤害证明；支付是本地商品结算流程，没有官方支付凭证校验。阶段 6 迁移还需处理硬编码 Windows 配置表路径（包括 `limit_lottery_data.py` 的单独路径）与资源目录。
+
+## 首批代码优化（2026-12-10）
+
+- 修正空背包重载补回默认物品、普通抽卡余额不足仍发奖的问题；集中资源扣减，并接入配置中的免费次数/冷却及普通抽卡券。
+- 更正上述“固定 passed=True”历史描述：普通副本现按上报 result 结算，无开战记录拒绝发奖，当前会话重复结算返回原响应。`out/stub_server_live.log:415,420` 证明 protocolKey 在开战和结算之间变化，关联键改用 userid/key。仍未复算战斗或支持多账号隔离。
+- 缩小 HTTP 状态锁，加入请求体长度/超时限制；提交失败恢复玩家状态和战斗上下文，发送失败保留已提交结果。
+- 缓存 FastBuf 枚举集合，修正路由测试把程序异常判为通过的问题，清理重复背包定义与分支。
+- 临时数据库验证：214 tests OK；18082 端口 selftest 通过；既有真机帧回放匹配第 16 关、仅发一次奖励。详细证据、编码微基准及实现边界追加在 [`当前实现与业务逻辑.md` 第 7 节](docs/当前实现与业务逻辑.md#7-首批代码优化与边界回归2026-12-10)。本轮尚未做新的真机 UI 联调。

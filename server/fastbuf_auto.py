@@ -16,7 +16,9 @@ def _load_schema() -> dict:
     global _SCHEMA
     if _SCHEMA is None:
         with open(_SCHEMA_PATH, 'r', encoding='utf-8') as f:
-            _SCHEMA = json.load(f)
+            schema = json.load(f)
+        schema['enums'] = frozenset(schema['enums'])
+        _SCHEMA = schema
     return _SCHEMA
 
 
@@ -24,7 +26,7 @@ def _write_value(w: codec.FastBufWriter, ftype: str, val: Any, schema: dict, dep
     if depth > 16:
         raise ValueError('FastBuf recursion too deep: %s' % ftype)
 
-    enums = set(schema['enums'])
+    enums = schema['enums']
     classes = schema['classes']
 
     if ftype in ('int', 'Int32'):

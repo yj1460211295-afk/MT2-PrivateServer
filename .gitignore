@@ -9,6 +9,9 @@ dist/*.apk
 out/
 *.log
 server/ws_frames.log
+server/data/*.sqlite3
+server/data/*.sqlite3-*
+server/data/*.pre_sqlite.bak
 *.idsig
 
 # 逆向产物（体积大，可重新生成）

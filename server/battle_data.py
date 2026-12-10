@@ -3,14 +3,24 @@ import datetime
 import json
 import os
 import random
+import threading
 import time
 from typing import Any, Dict, List, Tuple
 
 import codec
 import fastbuf_auto
 import pay_common
+from player_resources import spend_resources
+from player_store import PlayerStore
 
 _SAVE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'save_10001.json')
+_DEFAULT_SAVE_PATH = os.path.abspath(_SAVE_PATH)
+_DB_PATH = os.path.abspath(os.environ.get(
+    'MT2_DB_PATH', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'mt2.sqlite3')
+))
+_PLAYER_STORE_USER_ID = 10001
+STATE_LOCK = threading.RLock()
+_STATE_WRITE_BATCH = threading.local()
 _TSV_CANDIDATES = [
     r'D:\MT2\downloaded-resources\extracted-config-tables',
     r'D:\MT2\singleplayer\Assets\StreamingAssets\ConfigTables',
@@ -328,32 +338,8 @@ DEFAULT_ITEMS: Dict[str, int] = {
 }
 
 
-def load_progress() -> Dict[str, Any]:
+def _default_progress_state() -> Dict[str, Any]:
     default_cards = {str(cid): {'level': 1, 'curExp': 0} for cid in (1001, 1002, 1003, 1004)}
-    if os.path.exists(_SAVE_PATH):
-        try:
-            with open(_SAVE_PATH, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                data.setdefault('level', 1)
-                data.setdefault('exp', 0)
-                data.setdefault('gold', 100000)
-                data.setdefault('stone', 10000)
-                data.setdefault('phyForce', 120)
-                data.setdefault('name', 'mt2crack1')
-                data.setdefault('headEntry', 1)
-                data.setdefault('headFrameEntry', 0)
-                data.setdefault('signature', '')
-                data.setdefault('titleEntry', 0)
-                data.setdefault('eliteProgress', 0)
-                data.setdefault('elitePassed', {})
-                data.setdefault('eliteUsedToday', {})
-                data.setdefault('dupBuyTimes', {})
-                data.setdefault('cards', default_cards)
-                if not data.get('items'):
-                    data['items'] = dict(DEFAULT_ITEMS)
-                return data
-        except Exception:
-            pass
     return {
         'normalProgress': 0,
         'passed': {},
@@ -376,10 +362,95 @@ def load_progress() -> Dict[str, Any]:
     }
 
 
+def _normalize_progress_state(data: Dict[str, Any]) -> Dict[str, Any]:
+    default_cards = {str(cid): {'level': 1, 'curExp': 0} for cid in (1001, 1002, 1003, 1004)}
+    data.setdefault('level', 1)
+    data.setdefault('exp', 0)
+    data.setdefault('gold', 100000)
+    data.setdefault('stone', 10000)
+    data.setdefault('phyForce', 120)
+    data.setdefault('name', 'mt2crack1')
+    data.setdefault('headEntry', 1)
+    data.setdefault('headFrameEntry', 0)
+    data.setdefault('signature', '')
+    data.setdefault('titleEntry', 0)
+    data.setdefault('eliteProgress', 0)
+    data.setdefault('elitePassed', {})
+    data.setdefault('eliteUsedToday', {})
+    data.setdefault('dupBuyTimes', {})
+    data.setdefault('cards', default_cards)
+    if 'items' not in data:
+        data['items'] = dict(DEFAULT_ITEMS)
+    return data
+
+
+def _load_legacy_progress(path: str) -> Dict[str, Any]:
+    if os.path.exists(path):
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return _normalize_progress_state(data)
+        except Exception:
+            pass
+    return _default_progress_state()
+
+
+_PLAYER_STORE = PlayerStore(_DB_PATH)
+
+
+def load_progress() -> Dict[str, Any]:
+    # Tests and local tooling historically override _SAVE_PATH to exercise the
+    # JSON compatibility path. The production path imports JSON into SQLite once.
+    if os.path.abspath(_SAVE_PATH) != _DEFAULT_SAVE_PATH:
+        return _load_legacy_progress(_SAVE_PATH)
+    data = _PLAYER_STORE.load_player_state(_PLAYER_STORE_USER_ID, _SAVE_PATH)
+    return _normalize_progress_state(data) if data is not None else _default_progress_state()
+
+
 def save_progress(state: Dict[str, Any]) -> None:
-    os.makedirs(os.path.dirname(_SAVE_PATH), exist_ok=True)
-    with open(_SAVE_PATH, 'w', encoding='utf-8') as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
+    if os.path.abspath(_SAVE_PATH) != _DEFAULT_SAVE_PATH:
+        os.makedirs(os.path.dirname(_SAVE_PATH), exist_ok=True)
+        with open(_SAVE_PATH, 'w', encoding='utf-8') as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+        return
+    if getattr(_STATE_WRITE_BATCH, 'active', False):
+        _STATE_WRITE_BATCH.state = state
+        _STATE_WRITE_BATCH.dirty = True
+        return
+    _PLAYER_STORE.save_player_state(_PLAYER_STORE_USER_ID, state)
+
+
+def begin_progress_batch() -> None:
+    _STATE_WRITE_BATCH.active = True
+    _STATE_WRITE_BATCH.dirty = False
+    _STATE_WRITE_BATCH.state = None
+    _STATE_WRITE_BATCH.committed = False
+
+
+def commit_progress_batch() -> bool:
+    if not getattr(_STATE_WRITE_BATCH, 'active', False):
+        return False
+    if not getattr(_STATE_WRITE_BATCH, 'dirty', False):
+        return False
+    state = _STATE_WRITE_BATCH.state
+    _PLAYER_STORE.save_player_state(_PLAYER_STORE_USER_ID, state)
+    _STATE_WRITE_BATCH.dirty = False
+    _STATE_WRITE_BATCH.committed = True
+    return True
+
+
+def discard_progress_batch() -> None:
+    if getattr(_STATE_WRITE_BATCH, 'active', False):
+        _STATE_WRITE_BATCH.dirty = False
+        _STATE_WRITE_BATCH.state = None
+
+
+def end_progress_batch() -> None:
+    _STATE_WRITE_BATCH.active = False
+    _STATE_WRITE_BATCH.dirty = False
+    _STATE_WRITE_BATCH.state = None
+    _STATE_WRITE_BATCH.committed = False
 
 
 PROGRESS_STATE: Dict[str, Any] = load_progress()
@@ -633,11 +704,12 @@ def decode_c2s_duplicate_end(payload: bytes) -> Dict[str, Any]:
 
 
 def build_s2c_duplicate_end(last_dup: Dict[str, Any], passed: bool = True,
-                            combat_cards: List[int] = None) -> bytes:
+                            combat_cards: List[int] = None, *, result: int = 0) -> bytes:
+    passed = passed and result == 0
     dup_out = dict(last_dup)
+    dup_out['grade'] = 3 if passed else 0
     updated_cards = []
     if passed:
-        dup_out['grade'] = 3
         trench = int(dup_out.get('trenchEntry', 0))
         dup_type = int(dup_out.get('dupType', 0))
         if dup_type == 1:
@@ -692,12 +764,12 @@ def build_s2c_duplicate_end(last_dup: Dict[str, Any], passed: bool = True,
         save_progress(PROGRESS_STATE)
 
     payload = fastbuf_auto.encode_class('S2C_DuplicateEndReq', {
-        'result': 0,
+        'result': result,
         'dupData': dup_out,
         'reward': {
-            'gold': 200,
-            'exp': 16,
-            'card_exp': 30,
+            'gold': 200 if passed else 0,
+            'exp': 16 if passed else 0,
+            'card_exp': 30 if passed else 0,
         },
         'grade': 3 if passed else 0,
         'is_pass': passed,
@@ -823,6 +895,21 @@ def _load_lottery_options() -> Dict[int, Dict[str, int]]:
     opts: Dict[int, Dict[str, int]] = {}
     if not os.path.exists(path):
         return opts
+    pool_options = {}
+    pool_path = os.path.join(_TSV_DIR, 'lottery_card_config.tsv.bytes')
+    if os.path.exists(pool_path):
+        with open(pool_path, 'r', encoding='utf-8', errors='replace') as stream:
+            next(stream, None)
+            for line in stream:
+                cols = line.rstrip('\r\n').split('\t')
+                if len(cols) < 14 or not cols[0].isdigit():
+                    continue
+                tickets = cols[13].split('|')
+                for index, option in enumerate(cols[7].split('|')):
+                    if option.isdigit():
+                        ticket = tickets[index] if index < len(tickets) else '-1'
+                        pool_options[int(option)] = (
+                            int(cols[0]), int(ticket) if ticket.isdigit() else -1)
     with open(path, 'r', encoding='utf-8', errors='replace') as f:
         f.readline()
         for line in f:
@@ -837,6 +924,10 @@ def _load_lottery_options() -> Dict[int, Dict[str, int]]:
                 opts[oid] = {
                     'stone': max(0, stone), 'gold': max(0, gold), 'count': max(1, cnt),
                     'drop': drop_id, 'last_drop': last_drop if last_drop >= 0 else drop_id,
+                    'lottery_entry': pool_options.get(oid, (-1, -1))[0],
+                    'ticket_entry': pool_options.get(oid, (-1, -1))[1],
+                    'free_cd': int(cols[21]) if len(cols) > 21 and cols[21].isdigit() else 0,
+                    'day_free_count': int(cols[22]) if len(cols) > 22 and cols[22].isdigit() else 0,
                 }
     return opts
 
@@ -924,16 +1015,6 @@ def _add_item(entry: int, num: int) -> None:
     items[str(entry)] = int(items.get(str(entry), 0)) + int(num)
 
 
-def build_s2c_get_item_list() -> bytes:
-    items = PROGRESS_STATE.get('items', {})
-    item_list = [{'entry': int(k), 'num': int(v), 'diff': 0} for k, v in items.items() if int(v) > 0]
-    payload = fastbuf_auto.encode_class('S2C_GetItemList', {
-        'result': 0,
-        'itemList': item_list,
-    })
-    return codec.Frame(opcode=880, payload=payload).pack()
-
-
 def _get_card_spec(cid: int) -> Dict[str, Any]:
     if cid in STARTER_HEROES:
         return STARTER_HEROES[cid]
@@ -963,6 +1044,38 @@ def build_card_bag_payload_v2() -> bytes:
     })
 
 
+def get_lottery_free_status(option_entry: int, now: int = None) -> Dict[str, Any]:
+    now = int(time.time()) if now is None else int(now)
+    opt = LOTTERY_OPTIONS.get(option_entry, {})
+    usage = PROGRESS_STATE.get('lotteryFree', {}).get(str(option_entry), {})
+    today = time.strftime('%Y-%m-%d', time.localtime(now))
+    used = int(usage.get('used', 0)) if usage.get('date') == today else 0
+    remain = max(0, int(opt.get('day_free_count', 0)) - used)
+    # BoostRecruit.FreeTime, libil2cpp.so:0x120da98-0x120dae8 compares
+    # free_cd to server time, then subtracts to get countdown seconds.
+    return {
+        'entry': option_entry, 'end_time': 0,
+        'free_cd': int(usage.get('ready_at', 0)) if remain else -1,
+        'free_count': remain, 'used_free': used > 0,
+    }
+
+
+def _lottery_response(lottery_entry: int, option_entry: int, is_cost_niudan: bool,
+                      is_free: bool, step: int, result: int, rewards: list,
+                      ticket: dict = None) -> bytes:
+    status = get_lottery_free_status(option_entry)
+    out = fastbuf_auto.encode_class('S2C_DrawLotteryCard', {
+        'result': result, 'lotteryEntry': lottery_entry, 'optionEntry': option_entry,
+        'isCostNiudan': is_cost_niudan, 'rewardList': rewards,
+        'gold': int(PROGRESS_STATE.get('gold', 0)),
+        'stone': int(PROGRESS_STATE.get('stone', 0)), 'isFree': is_free,
+        'freeCd': status['free_cd'], 'free_count': status['free_count'],
+        'itemList': [], 'ticket': ticket or {'entry': -1, 'num': 0, 'diff': 0},
+        'step': step, 'progress': 0, 'gold_week_num': 0,
+    })
+    return codec.Frame(opcode=278, payload=out).pack()
+
+
 def build_s2c_draw_lottery_card(payload: bytes) -> bytes:
     r = codec.FastBufReader(payload)
     r.i64(); r.i32(); r.i32()
@@ -973,15 +1086,37 @@ def build_s2c_draw_lottery_card(payload: bytes) -> bytes:
     use_ticket = r.bool()
     step = r.i32()
 
-    opt = LOTTERY_OPTIONS.get(option_entry, {'stone': 1800 if option_entry == 1 else 0, 'gold': 0, 'count': 10 if option_entry in (1, 3, 5, 7) else 1})
-    count = opt['count']
-    if not is_free:
-        if opt['stone'] > 0:
-            PROGRESS_STATE['stone'] = max(0, int(PROGRESS_STATE.get('stone', 10000)) - opt['stone'])
-        if opt['gold'] > 0:
-            PROGRESS_STATE['gold'] = max(0, int(PROGRESS_STATE.get('gold', 100000)) - opt['gold'])
-
     now = int(time.time())
+    opt = LOTTERY_OPTIONS.get(option_entry)
+    result = 0
+    ticket = None
+    free_status = get_lottery_free_status(option_entry, now)
+    # OpResult values: il2cpp/dump.cs:433392-433394, 434065.
+    if opt is None or opt['lottery_entry'] != lottery_entry:
+        result = 1202
+    elif is_cost_niudan or (is_free and use_ticket):
+        result = 12488
+    elif is_free:
+        if free_status['free_count'] <= 0 or free_status['free_cd'] > now:
+            result = 1201
+    elif use_ticket:
+        entry = opt['ticket_entry']
+        result = spend_resources(PROGRESS_STATE, items={entry: 1}) if entry >= 0 else 12488
+        if result == 0:
+            ticket = {'entry': entry, 'num': int(PROGRESS_STATE['items'].get(str(entry), 0)), 'diff': -1}
+    else:
+        result = spend_resources(PROGRESS_STATE, stone=opt['stone'], gold=opt['gold'])
+    if result:
+        return _lottery_response(lottery_entry, option_entry, is_cost_niudan,
+                                 is_free, step, result, [])
+    if is_free:
+        quota = int(opt['day_free_count'])
+        PROGRESS_STATE.setdefault('lotteryFree', {})[str(option_entry)] = {
+            'date': time.strftime('%Y-%m-%d', time.localtime(now)),
+            'used': quota - free_status['free_count'] + 1,
+            'ready_at': now + int(opt['free_cd']),
+        }
+    count = opt['count']
     pool_entries = list(HERO_POOL.keys()) or [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     cards_state = PROGRESS_STATE.setdefault('cards', {})
     owned_entries = {
@@ -1032,24 +1167,8 @@ def build_s2c_draw_lottery_card(payload: bytes) -> bytes:
             })
 
     save_progress(PROGRESS_STATE)
-    out = fastbuf_auto.encode_class('S2C_DrawLotteryCard', {
-        'result': 0,
-        'lotteryEntry': lottery_entry,
-        'optionEntry': option_entry,
-        'isCostNiudan': is_cost_niudan,
-        'rewardList': reward_list,
-        'gold': int(PROGRESS_STATE.get('gold', 100000)),
-        'stone': int(PROGRESS_STATE.get('stone', 10000)),
-        'isFree': is_free,
-        'freeCd': 0,
-        'itemList': [],
-        'free_count': 1,
-        'ticket': {'entry': -1, 'num': 0, 'diff': 0},
-        'step': step,
-        'progress': 0,
-        'gold_week_num': 0,
-    })
-    return codec.Frame(opcode=278, payload=out).pack()
+    return _lottery_response(lottery_entry, option_entry, is_cost_niudan,
+                             is_free, step, 0, reward_list, ticket)
 
 
 def _load_item_meta() -> Dict[int, Dict[str, int]]:

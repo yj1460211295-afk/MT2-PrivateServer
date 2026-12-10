@@ -25,6 +25,7 @@ Then point the client at it:
 """
 import argparse
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -33,6 +34,7 @@ import socket
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -60,8 +62,11 @@ import shop_data
 import welfare_data
 from opcodes import OPCODE_NAMES
 
-LAST_DUP_DATA = {'dupEntry': 0, 'dupType': 0, 'trenchEntry': 0, 'battleEntry': 0, 'stage': 0, 'grade': 0}
-LAST_COMBAT_CARDS = [1001, 1002, 1003, 1004]
+_DEFAULT_DUP_DATA = {'dupEntry': 0, 'dupType': 0, 'trenchEntry': 0, 'battleEntry': 0, 'stage': 0, 'grade': 0}
+_DEFAULT_COMBAT_CARDS = [1001, 1002, 1003, 1004]
+_BATTLE_CONTEXTS = {}
+MAX_POST_BYTES = 4 * 1024 * 1024
+POST_READ_TIMEOUT = 10.0
 
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 LOG_FILE = None
@@ -70,6 +75,12 @@ ASSET_ROOTS = [
     os.path.join(_BASE_DIR, 'out', 'assets'),
     r'D:\MT2\downloaded-resources\files\LocalCache',
 ]
+
+
+class RequestBodyError(ValueError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
 
 
 def resolve_asset_path(req_path: str):
@@ -106,6 +117,17 @@ def log(line):
     if LOG_FILE:
         with open(LOG_FILE, 'a', encoding='utf-8') as f:
             f.write(line + '\n')
+
+
+def _battle_context_key(payload: bytes) -> bytes:
+    """Identify a player session; protocolKey changes between requests.
+
+    Evidence: out/stub_server_live.log:415,420 (0x50 -> 0x52), and
+    il2cpp/dump.cs:438382-438387 for the Session field order.
+    """
+    if len(payload) < 16:
+        raise ValueError('game payload is shorter than its 16-byte session prefix')
+    return bytes(payload[:12])
 
 
 def server_list_payload(host='192.168.1.13', port=8080):
@@ -246,322 +268,414 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        n = int(self.headers.get('Content-Length') or 0)
-        body = self.rfile.read(n) if n else b''
+        body = b''
+        frame = None
+        op_name = 'UNKNOWN'
+        try:
+            body = self._read_post_body()
+        except (TimeoutError, socket.timeout):
+            self.close_connection = True
+            return self.send_error(408, 'request body timed out')
+        except RequestBodyError as exc:
+            self.close_connection = True
+            return self.send_error(exc.status, str(exc))
         try:
             raw = base64.b64decode(body.strip(), validate=True)
             frame = codec.parse_frame(raw)
             op_name = OPCODE_NAMES.get(frame.opcode, 'UNKNOWN')
             log('HTTP POST %s opcode=%d(%s) len=%d raw_hex=%s' % (
                 self.path, frame.opcode, op_name, len(raw), raw.hex(' ')))
+            resp = self._process_game_frame(frame)
+        except Exception as exc:
+            log('HTTP POST %s opcode=%s(%s) handler_err=%s: %s raw=%s\n%s' % (
+                self.path, frame.opcode if frame is not None else 'unknown',
+                op_name, type(exc).__name__, exc, hexdump(body, 256),
+                traceback.format_exc()))
             resp = None
-            if frame.opcode == codec.OP_C2S_LOGIN:
-                req = codec.decode_c2s_login(frame.payload)
-                log('  -> C2S_Login account=%s mac=%s server_id=%d' % (
-                    req['account_name'], req['mac'], req['server_id']))
-                resp = codec.encode_s2c_login(
-                    userid=10001,
-                    key=123456,
-                    protocol_key=0,
-                    server_time=int(time.time()),
-                    time_zone=8,
-                    newbie=0,
-                    account_name=req['account_name'],
-                    version='2.10.1',
-                    result=0,
-                )
-            elif frame.opcode == codec.OP_C2S_GETUSERINFO:
-                st = battle_data.PROGRESS_STATE
-                lv = int(st.get('level', 1))
-                vip_exp = int(st.get('vipExp', 0))
-                vip_lv = battle_data._get_vip_level(vip_exp)
-                reg_cnt, reg_reward = welfare_data.get_registration_info()
-                payload = fastbuf_auto.encode_class('S2C_GetUserInfo', {
-                    'userInfo': {
-                        'name': str(st.get('name', 'mt2crack1')),
-                        'face': 1,
-                        'titleEntry': int(st.get('titleEntry', 0)),
-                        'headEntry': int(st.get('headEntry', 1)),
-                        'headFrameEntry': int(st.get('headFrameEntry', 0)),
-                        'signature': str(st.get('signature', '')),
-                        'level': lv,
-                        'exp': int(st.get('exp', 0)),
-                        'phyForce': int(st.get('phyForce', 60)),
-                        'maxPhyForce': battle_data.get_max_phy_force(lv),
-                        'battlePower': 1000 + (lv - 1) * 200,
-                        'gold': int(st.get('gold', 100000)),
-                        'stone': int(st.get('stone', 10000)),
-                        'normalProgress': int(st.get('normalProgress', 0)),
-                        'eliteProgress': int(st.get('eliteProgress', 0)),
-                        'newbie_step': 10034,
-                        'guide_dot_step': 10034,
-                        'vip_data': {'vip_lv': vip_lv, 'vip_1_time': 0, 'vip_2_time': 0},
-                        'vip_level': battle_data._build_vip_level_dict(vip_exp, vip_lv),
-                        **battle_data.get_phyforce_buy_status(st, vip_lv=vip_lv),
-                        **battle_data.get_exp_pool_status(st),
-                        'registrationCount': reg_cnt,
-                        'registrationReward': reg_reward,
-                        **home_data.get_user_home_resources(),
-                        **activity_data.build_user_activity_fields(),
-                        **left_gift_data.build_user_left_gift_fields(),
-                    }
-                })
-                resp = codec.Frame(opcode=codec.OP_S2C_GETUSERINFO, payload=payload).pack()
-            elif frame.opcode == 67:  # C2S_GETDUPLICATEPROGRESS
-                resp = battle_data.build_s2c_duplicate_progress()
-            elif frame.opcode == 69:  # C2S_GETDUPLICATEREMAIN
-                r_rem = codec.FastBufReader(frame.payload)
-                r_rem.i64(); r_rem.i32(); r_rem.i32()
-                resp = battle_data.build_s2c_duplicate_remain(r_rem.i32(), r_rem.i32())
-            elif frame.opcode == 787:  # C2S_PICKDUPLICATEREWARD
-                resp = battle_data.build_s2c_pick_duplicate_reward(frame.payload)
-            elif frame.opcode == 915:  # C2S_GETSKILLPOINT
-                resp = battle_data.build_s2c_get_skill_point()
-            elif frame.opcode == codec.OP_C2S_GETCARDBAG:
-                payload = battle_data.build_card_bag_payload_v2()
-                resp = codec.Frame(opcode=codec.OP_S2C_GETCARDBAG, payload=payload).pack()
-            elif frame.opcode == 275:  # C2S_GETLOTTERYCARDINFO
-                resp = limit_lottery_data.build_s2c_get_lottery_card_info()
-            elif frame.opcode == 277:  # C2S_DRAWLOTTERYCARD
-                if limit_lottery_data.is_limit_lottery_draw(frame.payload):
-                    resp = limit_lottery_data.build_s2c_draw_limit_lottery(frame.payload)
-                else:
-                    resp = battle_data.build_s2c_draw_lottery_card(frame.payload)
-            elif frame.opcode == 4884:  # C2S_REQLOTTERLIMITREWARD
-                resp = limit_lottery_data.build_s2c_req_lottery_limit_reward(frame.payload)
-            elif frame.opcode == 873:  # C2S_GETITEMLIST
-                resp = battle_data.build_s2c_get_item_list()
-            elif frame.opcode == 65:  # C2S_DUPLICATECOMBAT
-                req = battle_data.decode_c2s_duplicate_combat(frame.payload)
-                LAST_DUP_DATA.update(req['dupData'])
-                if req['cardPosList']:
-                    LAST_COMBAT_CARDS[:] = req['cardPosList']
+        if resp is None:
+            return self._json({'code': 0, 'data': {}, 'message': ''})
+        # State is committed before network I/O. A disconnected reader must not
+        # roll back an operation which has already reached the database.
+        resp_frame = codec.parse_frame(resp)
+        b64_resp = base64.b64encode(resp)
+        log('  <- %s(%d) len=%d b64_len=%d' % (
+            OPCODE_NAMES.get(resp_frame.opcode, 'UNKNOWN'), resp_frame.opcode,
+            len(resp), len(b64_resp)))
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.send_header('Content-Length', str(len(b64_resp)))
+        self.end_headers()
+        self.wfile.write(b64_resp)
+
+    def _read_post_body(self):
+        length = self.headers.get('Content-Length', '0')
+        if self.headers.get('Transfer-Encoding') or not length.isascii() or not length.isdigit():
+            raise RequestBodyError(400, 'invalid request body length')
+        length = length.lstrip('0') or '0'
+        if len(length) > 10:
+            raise RequestBodyError(413, 'request body too large')
+        n = int(length)
+        if n > MAX_POST_BYTES:
+            raise RequestBodyError(413, 'request body too large')
+        previous_timeout = self.connection.gettimeout()
+        self.connection.settimeout(POST_READ_TIMEOUT)
+        try:
+            body = self.rfile.read(n)
+        finally:
+            self.connection.settimeout(previous_timeout)
+        if len(body) != n:
+            raise RequestBodyError(400, 'truncated request body')
+        return body
+
+    def _process_game_frame(self, frame):
+        # Only state mutation and persistence are serialized. Roll back battle
+        # context as well as player data when encoding or persistence fails.
+        with battle_data.STATE_LOCK:
+            state_before = copy.deepcopy(battle_data.PROGRESS_STATE)
+            contexts_before = copy.deepcopy(_BATTLE_CONTEXTS)
+            battle_data.begin_progress_batch()
+            try:
+                resp = self._do_POST_locked(frame)
+                if resp is not None:
+                    codec.parse_frame(resp)
+                    battle_data.commit_progress_batch()
+                    return resp
+            except Exception:
+                self._restore_request_state(state_before, contexts_before)
+                raise
+            finally:
+                battle_data.end_progress_batch()
+            self._restore_request_state(state_before, contexts_before)
+            return None
+
+    @staticmethod
+    def _restore_request_state(state, contexts):
+        battle_data.PROGRESS_STATE.clear()
+        battle_data.PROGRESS_STATE.update(state)
+        _BATTLE_CONTEXTS.clear()
+        _BATTLE_CONTEXTS.update(contexts)
+        battle_data.discard_progress_batch()
+
+    def _do_POST_locked(self, frame):
+        op_name = OPCODE_NAMES.get(frame.opcode, 'UNKNOWN')
+        resp = None
+        if frame.opcode == codec.OP_C2S_LOGIN:
+            req = codec.decode_c2s_login(frame.payload)
+            log('  -> C2S_Login account=%s mac=%s server_id=%d' % (
+                req['account_name'], req['mac'], req['server_id']))
+            resp = codec.encode_s2c_login(
+                userid=10001,
+                key=123456,
+                protocol_key=0,
+                server_time=int(time.time()),
+                time_zone=8,
+                newbie=0,
+                account_name=req['account_name'],
+                version='2.10.1',
+                result=0,
+            )
+        elif frame.opcode == codec.OP_C2S_GETUSERINFO:
+            st = battle_data.PROGRESS_STATE
+            lv = int(st.get('level', 1))
+            vip_exp = int(st.get('vipExp', 0))
+            vip_lv = battle_data._get_vip_level(vip_exp)
+            reg_cnt, reg_reward = welfare_data.get_registration_info()
+            payload = fastbuf_auto.encode_class('S2C_GetUserInfo', {
+                'userInfo': {
+                    'name': str(st.get('name', 'mt2crack1')),
+                    'face': 1,
+                    'titleEntry': int(st.get('titleEntry', 0)),
+                    'headEntry': int(st.get('headEntry', 1)),
+                    'headFrameEntry': int(st.get('headFrameEntry', 0)),
+                    'signature': str(st.get('signature', '')),
+                    'level': lv,
+                    'exp': int(st.get('exp', 0)),
+                    'phyForce': int(st.get('phyForce', 60)),
+                    'maxPhyForce': battle_data.get_max_phy_force(lv),
+                    'battlePower': 1000 + (lv - 1) * 200,
+                    'gold': int(st.get('gold', 100000)),
+                    'stone': int(st.get('stone', 10000)),
+                    'normalProgress': int(st.get('normalProgress', 0)),
+                    'eliteProgress': int(st.get('eliteProgress', 0)),
+                    'newbie_step': 10034,
+                    'guide_dot_step': 10034,
+                    'vip_data': {'vip_lv': vip_lv, 'vip_1_time': 0, 'vip_2_time': 0},
+                    'vip_level': battle_data._build_vip_level_dict(vip_exp, vip_lv),
+                    **battle_data.get_phyforce_buy_status(st, vip_lv=vip_lv),
+                    **battle_data.get_exp_pool_status(st),
+                    'registrationCount': reg_cnt,
+                    'registrationReward': reg_reward,
+                    **home_data.get_user_home_resources(),
+                    **activity_data.build_user_activity_fields(),
+                    **left_gift_data.build_user_left_gift_fields(),
+                }
+            })
+            resp = codec.Frame(opcode=codec.OP_S2C_GETUSERINFO, payload=payload).pack()
+        elif frame.opcode == 67:  # C2S_GETDUPLICATEPROGRESS
+            resp = battle_data.build_s2c_duplicate_progress()
+        elif frame.opcode == 69:  # C2S_GETDUPLICATEREMAIN
+            r_rem = codec.FastBufReader(frame.payload)
+            r_rem.i64(); r_rem.i32(); r_rem.i32()
+            resp = battle_data.build_s2c_duplicate_remain(r_rem.i32(), r_rem.i32())
+        elif frame.opcode == 787:  # C2S_PICKDUPLICATEREWARD
+            resp = battle_data.build_s2c_pick_duplicate_reward(frame.payload)
+        elif frame.opcode == 915:  # C2S_GETSKILLPOINT
+            resp = battle_data.build_s2c_get_skill_point()
+        elif frame.opcode == codec.OP_C2S_GETCARDBAG:
+            payload = battle_data.build_card_bag_payload_v2()
+            resp = codec.Frame(opcode=codec.OP_S2C_GETCARDBAG, payload=payload).pack()
+        elif frame.opcode == 275:  # C2S_GETLOTTERYCARDINFO
+            resp = limit_lottery_data.build_s2c_get_lottery_card_info()
+        elif frame.opcode == 277:  # C2S_DRAWLOTTERYCARD
+            if limit_lottery_data.is_limit_lottery_draw(frame.payload):
+                resp = limit_lottery_data.build_s2c_draw_limit_lottery(frame.payload)
+            else:
+                resp = battle_data.build_s2c_draw_lottery_card(frame.payload)
+        elif frame.opcode == 4884:  # C2S_REQLOTTERLIMITREWARD
+            resp = limit_lottery_data.build_s2c_req_lottery_limit_reward(frame.payload)
+        elif frame.opcode == 873:  # C2S_GETITEMLIST
+            resp = battle_data.build_s2c_get_item_list()
+        elif frame.opcode == 65:  # C2S_DUPLICATECOMBAT
+            req = battle_data.decode_c2s_duplicate_combat(frame.payload)
+            context_key = _battle_context_key(frame.payload)
+            start_request = hashlib.sha256(frame.payload).digest()
+            context = _BATTLE_CONTEXTS.get(context_key)
+            if context is not None and context.get('start_request') == start_request:
+                resp = context['start_response']
+            else:
                 log('  -> C2S_DuplicateCombat dup=%s cards=%s' % (req['dupData'], req['cardPosList']))
                 resp = battle_data.build_s2c_duplicate_combat(req)
-            elif frame.opcode == 353:  # C2S_DUPLICATEENDREQ
-                end_req = battle_data.decode_c2s_duplicate_end(frame.payload)
-                log('  -> C2S_DuplicateEndReq result=%s dmg=%d deaths=%d time=%d' % (
-                    end_req['result'], end_req['damage_amount'], end_req['deaths'], end_req['time']))
-                resp = battle_data.build_s2c_duplicate_end(LAST_DUP_DATA, passed=True, combat_cards=LAST_COMBAT_CARDS)
-            elif frame.opcode == codec.OP_C2S_GETEQUIPMENTBAG:
-                resp = codec.encode_s2c_get_equipment_bag()
-            elif frame.opcode == 873:  # C2S_GETITEMLIST
-                resp = battle_data.build_s2c_get_item_list()
-            elif frame.opcode == 2420:  # C2S_GETBAGITEMALTER
-                resp = battle_data.build_s2c_get_bag_item_alter()
-            elif frame.opcode == 881:  # C2S_USEITEM
-                resp = battle_data.build_s2c_use_item(frame.payload)
-            elif frame.opcode == 883:  # C2S_SELLITEM
-                resp = battle_data.build_s2c_sell_item(frame.payload)
-            elif frame.opcode == 897:  # C2S_ITEMMACHINING
-                resp = battle_data.build_s2c_item_machining(frame.payload)
-            elif frame.opcode == 25:  # C2S_REQCARDEVOLVE
-                resp = battle_data.build_s2c_req_card_evolve(frame.payload)
-            elif frame.opcode == 885:  # C2S_EQUIPBREAK
-                resp = battle_data.build_s2c_equip_break(frame.payload)
-            elif frame.opcode == 887:  # C2S_EQUIPLVUP
-                resp = battle_data.build_s2c_equip_lv_up(frame.payload)
-            elif frame.opcode == 1059:  # C2S_ONEKEYEQUIPLVUP
-                resp = battle_data.build_s2c_one_key_equip_lv_up(frame.payload)
-            elif frame.opcode == 1653:  # C2S_EQUIPBREAKQUICK
-                resp = battle_data.build_s2c_equip_break_quick(frame.payload)
-            elif frame.opcode == 4612:  # C2S_EQUIPSLOTUP
-                resp = battle_data.build_s2c_equip_slot_up(frame.payload)
-            elif frame.opcode == 569:  # C2S_REQPAYORDERID
-                resp = battle_data.build_s2c_req_pay_order_id(frame.payload)
-            elif frame.opcode == 577:  # C2S_REQQUERYORDERID
-                resp = battle_data.build_s2c_req_query_order_id(frame.payload)
-            elif frame.opcode == 1061:  # C2S_QUERYTXBALANCE
-                resp = battle_data.build_s2c_query_tx_balance(frame.payload)
-            elif frame.opcode == 1081:  # C2S_GETACTIVITYDATA
-                r_act = codec.FastBufReader(frame.payload)
-                r_act.i64(); r_act.i32(); r_act.i32()
-                act_class_type = r_act.i32()
-                resp = huodong_data.build_s2c_get_activity_data(act_class_type)
-            elif frame.opcode == 1129:  # C2S_DRAWACTIVITYPRIZE
-                resp = huodong_data.build_s2c_draw_activity_prize(frame.payload)
-            elif frame.opcode == 1137:  # C2S_GETNEWREWARDFLAG
-                resp = activity_data.build_s2c_get_new_reward_flag()
-            elif frame.opcode == 1077:  # C2S_TXBUYSTOREITEM
-                resp = huodong_data.build_s2c_tx_buy_store_item(frame.payload)
-            elif frame.opcode == 1555:  # C2S_COLLECTEXCHANGE
-                resp = huodong_data.build_s2c_collect_exchange(frame.payload)
-            elif frame.opcode == 2182:  # C2S_GETTCACTBOXID
-                resp = huodong_data.build_s2c_get_tc_act_box_id(frame.payload)
-            elif frame.opcode == 2320:  # C2S_TCACTROULETTE
-                resp = huodong_data.build_s2c_tc_act_roulette(frame.payload)
-            elif frame.opcode == 2322:  # C2S_TCACTBUYFUND
-                resp = huodong_data.build_s2c_tc_act_buy_fund(frame.payload)
-            elif frame.opcode == 4128:  # C2S_GETTIGERLOTTERYINFO
-                resp = huodong_data.build_s2c_get_tiger_lottery_info(frame.payload)
-            elif frame.opcode == 4130:  # C2S_CHANGETIGERACTIVELOTTERY
-                resp = huodong_data.build_s2c_change_tiger_active_lottery(frame.payload)
-            elif frame.opcode == 4132:  # C2S_GAINTIGERLOTTERY
-                resp = huodong_data.build_s2c_gain_tiger_lottery(frame.payload)
-            elif frame.opcode == 4194:  # C2S_CORNUCOPIAGAIN
-                resp = huodong_data.build_s2c_cornucopia_gain(frame.payload)
-            elif frame.opcode == 4216:  # C2S_CLICKTENACTIVE
-                resp = huodong_data.build_s2c_click_ten_active(frame.payload)
-            elif frame.opcode == 4356:  # C2S_TCACTSCOREROULETTEGET
-                resp = huodong_data.build_s2c_tc_act_score_roulette_get(frame.payload)
-            elif frame.opcode == 4358:  # C2S_TCACTSCOREROULETTE
-                resp = huodong_data.build_s2c_tc_act_score_roulette(frame.payload)
-            elif frame.opcode == 4360:  # C2S_FRESHTCACTSCOREROULETTE
-                resp = huodong_data.build_s2c_fresh_tc_act_score_roulette(frame.payload)
-            elif frame.opcode == 4368:  # C2S_OBTAINTCACTSCOREITEM
-                resp = huodong_data.build_s2c_obtain_tc_act_score_item(frame.payload)
-            elif frame.opcode == 4708:  # C2S_USERROULETTESTATE
-                resp = huodong_data.build_s2c_user_roulette_state(frame.payload)
-            elif frame.opcode == 4710:  # C2S_GETNEWUSERROULETTE
-                resp = huodong_data.build_s2c_get_new_user_roulette(frame.payload)
-            elif frame.opcode == 1593:  # C2S_SYNCCHANGEDATA
-                st = battle_data.PROGRESS_STATE
-                payload = fastbuf_auto.encode_class('S2C_SyncChangeData', {
-                    'time': int(time.time()),
-                    'timeZone': 8,
-                    'phyForce': int(st.get('phyForce', 120)),
-                })
-                resp = codec.Frame(opcode=1600, payload=payload).pack()
-            elif frame.opcode == 1656:  # C2S_RANKLISTINFO
-                resp = rank_data.build_s2c_rank_list_info(frame.payload)
-            elif frame.opcode == 2064:  # C2S_RANKLISTINFO_CROSS_VOIDTOWER
-                resp = rank_data.build_s2c_cross_void_tower_rank(frame.payload)
-            elif frame.opcode == 2066:  # C2S_RANKLISTINFO_CROSS_VOIDTOWER_BEYOND
-                resp = rank_data.build_s2c_cross_void_tower_beyond(frame.payload)
-            elif frame.opcode == 4646:  # C2S_GETENDLESSHISTORYRANKLIST
-                resp = rank_data.build_s2c_endless_history_rank_list(frame.payload)
-            elif frame.opcode == 1814:  # C2S_GETARENAALLRANK
-                resp = rank_data.build_s2c_get_arena_all_rank(frame.payload)
-            elif frame.opcode == 4178:  # C2S_POLEBOSSRANKLIST
-                resp = rank_data.build_s2c_pole_boss_rank_list(frame.payload)
-            elif frame.opcode == 4180:  # C2S_POLEBOSSWORSHIP
-                resp = rank_data.build_s2c_pole_boss_worship(frame.payload)
-            elif frame.opcode == 4182:  # C2S_GETPOLEBOSSWORSHIPINFO
-                resp = rank_data.build_s2c_get_pole_boss_worship_info(frame.payload)
-            elif frame.opcode == 5205:  # C2S_GETCAMPWARRANKLIST
-                resp = rank_data.build_s2c_get_camp_war_rank_list(frame.payload)
-            elif frame.opcode == 385:  # C2S_REGISTRATION
-                resp = welfare_data.build_s2c_registration()
-            elif frame.opcode == 1065:  # C2S_REQMONTHCARDDATA
-                resp = welfare_data.build_s2c_req_month_card_data()
-            elif frame.opcode == 4866:  # C2S_REQMONTHCARDDIALYREWARD
-                resp = welfare_data.build_s2c_req_month_card_daily_reward(frame.payload)
-            elif frame.opcode == 4726:  # C2S_GETFUNDSTATE
-                resp = welfare_data.build_s2c_get_fund_state()
-            elif frame.opcode == 4728:  # C2S_GETFUNDREWARDS
-                resp = welfare_data.build_s2c_get_fund_rewards(frame.payload)
-            elif frame.opcode == 4864:  # C2S_GETFUNDBUYREWARDS
-                resp = welfare_data.build_s2c_get_fund_buy_rewards(frame.payload)
-            elif frame.opcode == 4936:  # C2S_REQONEKEYFUNDREWARDS
-                resp = welfare_data.build_s2c_get_one_key_fund_rewards(frame.payload)
-            elif frame.opcode == 4882:  # C2S_USERDAILYGIFTINFO
-                resp = welfare_data.build_s2c_user_daily_gift_info()
-            elif frame.opcode == 4880:  # C2S_REQUSERDAILYGIFT
-                resp = welfare_data.build_s2c_req_user_daily_gift(frame.payload)
-            elif frame.opcode == 4930:  # C2S_REQUSERCHARGEHEAP
-                resp = welfare_data.build_s2c_req_user_charge_heap()
-            elif frame.opcode == 4932:  # C2S_REQUSERLOGINFUNDINFO
-                resp = welfare_data.build_s2c_req_user_login_fund_info()
-            elif frame.opcode == 4934:  # C2S_REQUSERLOGINFUNDREWARD
-                resp = welfare_data.build_s2c_req_user_login_fund_reward(frame.payload)
-            elif frame.opcode == 4946:  # C2S_REQCUSTOMIZING_GIFTINFO
-                resp = welfare_data.build_s2c_req_customizing_gift_info()
-            elif frame.opcode == 4948:  # C2S_REQCUSTOMIZING_SELECT
-                resp = welfare_data.build_s2c_req_customizing_select(frame.payload)
-            elif frame.opcode == 4950:  # C2S_REQCUSTOMIZING_REWARD
-                resp = welfare_data.build_s2c_req_customizing_reward(frame.payload)
-            elif frame.opcode == 4952:  # C2S_REQHERO_STAR_INFO
-                resp = welfare_data.build_s2c_req_hero_star_info()
-            elif frame.opcode == 4960:  # C2S_REQHERO_STAR_REWARD
-                resp = welfare_data.build_s2c_req_hero_star_reward(frame.payload)
-            elif frame.opcode == 4962:  # C2S_REQHERO_QUAL_INFO
-                resp = welfare_data.build_s2c_req_hero_qual_info()
-            elif frame.opcode == 4964:  # C2S_REQHERO_QUAL_REWARD
-                resp = welfare_data.build_s2c_req_hero_qual_reward(frame.payload)
-            elif frame.opcode == 5017:  # C2S_REQLOTTERYGIFTINFO
-                resp = welfare_data.build_s2c_req_lottery_gift_info()
-            elif frame.opcode == 5121:  # C2S_REQLOTTERYGIFTREWARD
-                resp = welfare_data.build_s2c_req_lottery_gift_reward(frame.payload)
-            elif frame.opcode == 4758:  # C2S_GETNEWFIRSTCHARGESTATE
-                resp = activity_data.build_s2c_get_new_first_charge_state()
-            elif frame.opcode == 4760:  # C2S_GETNEWFIRSTCHARGEREWARDS
-                resp = activity_data.build_s2c_get_new_first_charge_rewards(frame.payload)
-            elif frame.opcode == 4888:  # C2S_REQ7DAYLOGINGIFTINFO
-                resp = activity_data.build_s2c_req_7day_login_gift_info()
-            elif frame.opcode == 4896:  # C2S_REQ7DAYLOGINGIFT
-                resp = activity_data.build_s2c_req_7day_login_gift(frame.payload)
-            elif (left_resp := left_gift_data.handle_left_gift_packet(frame.opcode, frame.payload)) is not None:
-                resp = left_resp
-            elif frame.opcode == 4722:  # C2S_GETNEWTARGETACTIVITYDATA
-                resp = activity_data.build_s2c_get_new_target_activity_data()
-            elif frame.opcode == 4724:  # C2S_GETNEWTARGETREWARDS
-                resp = activity_data.build_s2c_get_new_target_rewards(frame.payload)
-            elif frame.opcode == 4676:  # C2S_WARORDERSTATE
-                resp = activity_data.build_s2c_war_order_state()
-            elif frame.opcode == 4912:  # C2S_REQWARORDERCONFIGS
-                resp = activity_data.build_s2c_req_war_order_configs()
-            elif frame.opcode == 4678:  # C2S_GETWARORDERREWARDS
-                resp = activity_data.build_s2c_get_war_order_rewards()
-            elif frame.opcode == 4704:  # C2S_GETONEWARORDERREWARD
-                resp = activity_data.build_s2c_get_one_war_order_reward(frame.payload)
-            elif frame.opcode == 4706:  # C2S_GETALLWARORDERREWARDS
-                resp = activity_data.build_s2c_get_all_war_order_rewards()
-            elif frame.opcode == 1800:  # C2S_CAN_PAY_FLAG
-                resp = battle_data.build_s2c_can_pay_flag()
-            elif frame.opcode == 4664:  # C2S_GETBUYGOODSLIST
-                resp = battle_data.build_s2c_get_buy_goods_list()
-            elif frame.opcode == 4754:  # C2S_GETCONTINUECHARGESTATE
-                resp = activity_data.build_s2c_get_continue_charge_state(frame.payload)
-            elif frame.opcode == 4756:  # C2S_GETCONTINUECHARGEREWARDS
-                resp = activity_data.build_s2c_get_continue_charge_rewards(frame.payload)
-            elif frame.opcode == 4886:  # C2S_LOCOJOYACTIVITYINFO
-                resp = activity_data.build_s2c_locojoy_activity_info()
-            elif (home_resp := home_data.handle_home_packet(frame.opcode, frame.payload)) is not None:
-                resp = home_resp
-            elif (profile_resp := user_profile_data.handle_user_profile_packet(frame.opcode, frame.payload)) is not None:
-                resp = profile_resp
-            elif (quest_resp := quest_data.handle_quest_opcode(frame.opcode, frame.payload)) is not None:
-                resp = quest_resp
-            elif (social_resp := social_data.handle_social_opcode(frame.opcode, frame.payload)) is not None:
-                resp = social_resp
-            elif (guild_resp := guild_data.handle_guild_opcode(frame.opcode, frame.payload)) is not None:
-                resp = guild_resp
-            elif (formation_resp := formation_data.handle_formation_opcode(frame.opcode, frame.payload)) is not None:
-                resp = formation_resp
-            elif (nurture_resp := nurture_data.handle_nurture_opcode(frame.opcode, frame.payload)) is not None:
-                resp = nurture_resp
-            elif (pve_extra_resp := pve_extra_data.handle_pve_extra_opcode(frame.opcode, frame.payload)) is not None:
-                resp = pve_extra_resp
-            elif (tower_resp := tower_beach_data.handle_tower_beach_opcode(frame.opcode, frame.payload)) is not None:
-                resp = tower_resp
-            elif (pvp_resp := pvp_data.handle_pvp_opcode(frame.opcode, frame.payload)) is not None:
-                resp = pvp_resp
-            elif (flame_resp := flame_battle_data.handle_flame_battle_opcode(frame.opcode, frame.payload)) is not None:
-                resp = flame_resp
-            elif (misc_resp := misc_play_data.handle_misc_play_opcode(frame.opcode, frame.payload)) is not None:
-                resp = misc_resp
-            elif (shop_resp := shop_data.handle_shop_opcode(frame.opcode, frame.payload)) is not None:
-                resp = shop_resp
+                _BATTLE_CONTEXTS[context_key] = {
+                    'dupData': dict(req['dupData']),
+                    'cardPosList': list(req['cardPosList'] or _DEFAULT_COMBAT_CARDS),
+                    'start_request': start_request,
+                    'start_response': resp,
+                }
+        elif frame.opcode == 353:  # C2S_DUPLICATEENDREQ
+            end_req = battle_data.decode_c2s_duplicate_end(frame.payload)
+            log('  -> C2S_DuplicateEndReq result=%s dmg=%d deaths=%d time=%d' % (
+                end_req['result'], end_req['damage_amount'], end_req['deaths'], end_req['time']))
+            context_key = _battle_context_key(frame.payload)
+            context = _BATTLE_CONTEXTS.get(context_key)
+            end_request = hashlib.sha256(frame.payload[16:]).digest()
+            if context is not None and context.get('end_request') == end_request:
+                resp = context['end_response']
+            elif context is None or 'end_response' in context:
+                # OpResult_Duplicate_Invalid_State: il2cpp/dump.cs:433333.
+                resp = battle_data.build_s2c_duplicate_end(
+                    _DEFAULT_DUP_DATA, passed=False, result=608)
             else:
-                resp = fastbuf_auto.encode_auto_response(frame.opcode)
-                if resp is not None:
-                    log('  [AUTO] generated %s response' % op_name)
-
+                resp = battle_data.build_s2c_duplicate_end(
+                    context['dupData'], passed=end_req['result'],
+                    combat_cards=context['cardPosList'])
+                context['end_request'] = end_request
+                context['end_response'] = resp
+        elif frame.opcode == codec.OP_C2S_GETEQUIPMENTBAG:
+            resp = codec.encode_s2c_get_equipment_bag()
+        elif frame.opcode == 2420:  # C2S_GETBAGITEMALTER
+            resp = battle_data.build_s2c_get_bag_item_alter()
+        elif frame.opcode == 881:  # C2S_USEITEM
+            resp = battle_data.build_s2c_use_item(frame.payload)
+        elif frame.opcode == 883:  # C2S_SELLITEM
+            resp = battle_data.build_s2c_sell_item(frame.payload)
+        elif frame.opcode == 897:  # C2S_ITEMMACHINING
+            resp = battle_data.build_s2c_item_machining(frame.payload)
+        elif frame.opcode == 25:  # C2S_REQCARDEVOLVE
+            resp = battle_data.build_s2c_req_card_evolve(frame.payload)
+        elif frame.opcode == 885:  # C2S_EQUIPBREAK
+            resp = battle_data.build_s2c_equip_break(frame.payload)
+        elif frame.opcode == 887:  # C2S_EQUIPLVUP
+            resp = battle_data.build_s2c_equip_lv_up(frame.payload)
+        elif frame.opcode == 1059:  # C2S_ONEKEYEQUIPLVUP
+            resp = battle_data.build_s2c_one_key_equip_lv_up(frame.payload)
+        elif frame.opcode == 1653:  # C2S_EQUIPBREAKQUICK
+            resp = battle_data.build_s2c_equip_break_quick(frame.payload)
+        elif frame.opcode == 4612:  # C2S_EQUIPSLOTUP
+            resp = battle_data.build_s2c_equip_slot_up(frame.payload)
+        elif frame.opcode == 569:  # C2S_REQPAYORDERID
+            resp = battle_data.build_s2c_req_pay_order_id(frame.payload)
+        elif frame.opcode == 577:  # C2S_REQQUERYORDERID
+            resp = battle_data.build_s2c_req_query_order_id(frame.payload)
+        elif frame.opcode == 1061:  # C2S_QUERYTXBALANCE
+            resp = battle_data.build_s2c_query_tx_balance(frame.payload)
+        elif frame.opcode == 1081:  # C2S_GETACTIVITYDATA
+            r_act = codec.FastBufReader(frame.payload)
+            r_act.i64(); r_act.i32(); r_act.i32()
+            act_class_type = r_act.i32()
+            resp = huodong_data.build_s2c_get_activity_data(act_class_type)
+        elif frame.opcode == 1129:  # C2S_DRAWACTIVITYPRIZE
+            resp = huodong_data.build_s2c_draw_activity_prize(frame.payload)
+        elif frame.opcode == 1137:  # C2S_GETNEWREWARDFLAG
+            resp = activity_data.build_s2c_get_new_reward_flag()
+        elif frame.opcode == 1077:  # C2S_TXBUYSTOREITEM
+            resp = huodong_data.build_s2c_tx_buy_store_item(frame.payload)
+        elif frame.opcode == 1555:  # C2S_COLLECTEXCHANGE
+            resp = huodong_data.build_s2c_collect_exchange(frame.payload)
+        elif frame.opcode == 2182:  # C2S_GETTCACTBOXID
+            resp = huodong_data.build_s2c_get_tc_act_box_id(frame.payload)
+        elif frame.opcode == 2320:  # C2S_TCACTROULETTE
+            resp = huodong_data.build_s2c_tc_act_roulette(frame.payload)
+        elif frame.opcode == 2322:  # C2S_TCACTBUYFUND
+            resp = huodong_data.build_s2c_tc_act_buy_fund(frame.payload)
+        elif frame.opcode == 4128:  # C2S_GETTIGERLOTTERYINFO
+            resp = huodong_data.build_s2c_get_tiger_lottery_info(frame.payload)
+        elif frame.opcode == 4130:  # C2S_CHANGETIGERACTIVELOTTERY
+            resp = huodong_data.build_s2c_change_tiger_active_lottery(frame.payload)
+        elif frame.opcode == 4132:  # C2S_GAINTIGERLOTTERY
+            resp = huodong_data.build_s2c_gain_tiger_lottery(frame.payload)
+        elif frame.opcode == 4194:  # C2S_CORNUCOPIAGAIN
+            resp = huodong_data.build_s2c_cornucopia_gain(frame.payload)
+        elif frame.opcode == 4216:  # C2S_CLICKTENACTIVE
+            resp = huodong_data.build_s2c_click_ten_active(frame.payload)
+        elif frame.opcode == 4356:  # C2S_TCACTSCOREROULETTEGET
+            resp = huodong_data.build_s2c_tc_act_score_roulette_get(frame.payload)
+        elif frame.opcode == 4358:  # C2S_TCACTSCOREROULETTE
+            resp = huodong_data.build_s2c_tc_act_score_roulette(frame.payload)
+        elif frame.opcode == 4360:  # C2S_FRESHTCACTSCOREROULETTE
+            resp = huodong_data.build_s2c_fresh_tc_act_score_roulette(frame.payload)
+        elif frame.opcode == 4368:  # C2S_OBTAINTCACTSCOREITEM
+            resp = huodong_data.build_s2c_obtain_tc_act_score_item(frame.payload)
+        elif frame.opcode == 4708:  # C2S_USERROULETTESTATE
+            resp = huodong_data.build_s2c_user_roulette_state(frame.payload)
+        elif frame.opcode == 4710:  # C2S_GETNEWUSERROULETTE
+            resp = huodong_data.build_s2c_get_new_user_roulette(frame.payload)
+        elif frame.opcode == 1593:  # C2S_SYNCCHANGEDATA
+            st = battle_data.PROGRESS_STATE
+            payload = fastbuf_auto.encode_class('S2C_SyncChangeData', {
+                'time': int(time.time()),
+                'timeZone': 8,
+                'phyForce': int(st.get('phyForce', 120)),
+            })
+            resp = codec.Frame(opcode=1600, payload=payload).pack()
+        elif frame.opcode == 1656:  # C2S_RANKLISTINFO
+            resp = rank_data.build_s2c_rank_list_info(frame.payload)
+        elif frame.opcode == 2064:  # C2S_RANKLISTINFO_CROSS_VOIDTOWER
+            resp = rank_data.build_s2c_cross_void_tower_rank(frame.payload)
+        elif frame.opcode == 2066:  # C2S_RANKLISTINFO_CROSS_VOIDTOWER_BEYOND
+            resp = rank_data.build_s2c_cross_void_tower_beyond(frame.payload)
+        elif frame.opcode == 4646:  # C2S_GETENDLESSHISTORYRANKLIST
+            resp = rank_data.build_s2c_endless_history_rank_list(frame.payload)
+        elif frame.opcode == 1814:  # C2S_GETARENAALLRANK
+            resp = rank_data.build_s2c_get_arena_all_rank(frame.payload)
+        elif frame.opcode == 4178:  # C2S_POLEBOSSRANKLIST
+            resp = rank_data.build_s2c_pole_boss_rank_list(frame.payload)
+        elif frame.opcode == 4180:  # C2S_POLEBOSSWORSHIP
+            resp = rank_data.build_s2c_pole_boss_worship(frame.payload)
+        elif frame.opcode == 4182:  # C2S_GETPOLEBOSSWORSHIPINFO
+            resp = rank_data.build_s2c_get_pole_boss_worship_info(frame.payload)
+        elif frame.opcode == 5205:  # C2S_GETCAMPWARRANKLIST
+            resp = rank_data.build_s2c_get_camp_war_rank_list(frame.payload)
+        elif frame.opcode == 385:  # C2S_REGISTRATION
+            resp = welfare_data.build_s2c_registration()
+        elif frame.opcode == 1065:  # C2S_REQMONTHCARDDATA
+            resp = welfare_data.build_s2c_req_month_card_data()
+        elif frame.opcode == 4866:  # C2S_REQMONTHCARDDIALYREWARD
+            resp = welfare_data.build_s2c_req_month_card_daily_reward(frame.payload)
+        elif frame.opcode == 4726:  # C2S_GETFUNDSTATE
+            resp = welfare_data.build_s2c_get_fund_state()
+        elif frame.opcode == 4728:  # C2S_GETFUNDREWARDS
+            resp = welfare_data.build_s2c_get_fund_rewards(frame.payload)
+        elif frame.opcode == 4864:  # C2S_GETFUNDBUYREWARDS
+            resp = welfare_data.build_s2c_get_fund_buy_rewards(frame.payload)
+        elif frame.opcode == 4936:  # C2S_REQONEKEYFUNDREWARDS
+            resp = welfare_data.build_s2c_get_one_key_fund_rewards(frame.payload)
+        elif frame.opcode == 4882:  # C2S_USERDAILYGIFTINFO
+            resp = welfare_data.build_s2c_user_daily_gift_info()
+        elif frame.opcode == 4880:  # C2S_REQUSERDAILYGIFT
+            resp = welfare_data.build_s2c_req_user_daily_gift(frame.payload)
+        elif frame.opcode == 4930:  # C2S_REQUSERCHARGEHEAP
+            resp = welfare_data.build_s2c_req_user_charge_heap()
+        elif frame.opcode == 4932:  # C2S_REQUSERLOGINFUNDINFO
+            resp = welfare_data.build_s2c_req_user_login_fund_info()
+        elif frame.opcode == 4934:  # C2S_REQUSERLOGINFUNDREWARD
+            resp = welfare_data.build_s2c_req_user_login_fund_reward(frame.payload)
+        elif frame.opcode == 4946:  # C2S_REQCUSTOMIZING_GIFTINFO
+            resp = welfare_data.build_s2c_req_customizing_gift_info()
+        elif frame.opcode == 4948:  # C2S_REQCUSTOMIZING_SELECT
+            resp = welfare_data.build_s2c_req_customizing_select(frame.payload)
+        elif frame.opcode == 4950:  # C2S_REQCUSTOMIZING_REWARD
+            resp = welfare_data.build_s2c_req_customizing_reward(frame.payload)
+        elif frame.opcode == 4952:  # C2S_REQHERO_STAR_INFO
+            resp = welfare_data.build_s2c_req_hero_star_info()
+        elif frame.opcode == 4960:  # C2S_REQHERO_STAR_REWARD
+            resp = welfare_data.build_s2c_req_hero_star_reward(frame.payload)
+        elif frame.opcode == 4962:  # C2S_REQHERO_QUAL_INFO
+            resp = welfare_data.build_s2c_req_hero_qual_info()
+        elif frame.opcode == 4964:  # C2S_REQHERO_QUAL_REWARD
+            resp = welfare_data.build_s2c_req_hero_qual_reward(frame.payload)
+        elif frame.opcode == 5017:  # C2S_REQLOTTERYGIFTINFO
+            resp = welfare_data.build_s2c_req_lottery_gift_info()
+        elif frame.opcode == 5121:  # C2S_REQLOTTERYGIFTREWARD
+            resp = welfare_data.build_s2c_req_lottery_gift_reward(frame.payload)
+        elif frame.opcode == 4758:  # C2S_GETNEWFIRSTCHARGESTATE
+            resp = activity_data.build_s2c_get_new_first_charge_state()
+        elif frame.opcode == 4760:  # C2S_GETNEWFIRSTCHARGEREWARDS
+            resp = activity_data.build_s2c_get_new_first_charge_rewards(frame.payload)
+        elif frame.opcode == 4888:  # C2S_REQ7DAYLOGINGIFTINFO
+            resp = activity_data.build_s2c_req_7day_login_gift_info()
+        elif frame.opcode == 4896:  # C2S_REQ7DAYLOGINGIFT
+            resp = activity_data.build_s2c_req_7day_login_gift(frame.payload)
+        elif (left_resp := left_gift_data.handle_left_gift_packet(frame.opcode, frame.payload)) is not None:
+            resp = left_resp
+        elif frame.opcode == 4722:  # C2S_GETNEWTARGETACTIVITYDATA
+            resp = activity_data.build_s2c_get_new_target_activity_data()
+        elif frame.opcode == 4724:  # C2S_GETNEWTARGETREWARDS
+            resp = activity_data.build_s2c_get_new_target_rewards(frame.payload)
+        elif frame.opcode == 4676:  # C2S_WARORDERSTATE
+            resp = activity_data.build_s2c_war_order_state()
+        elif frame.opcode == 4912:  # C2S_REQWARORDERCONFIGS
+            resp = activity_data.build_s2c_req_war_order_configs()
+        elif frame.opcode == 4678:  # C2S_GETWARORDERREWARDS
+            resp = activity_data.build_s2c_get_war_order_rewards()
+        elif frame.opcode == 4704:  # C2S_GETONEWARORDERREWARD
+            resp = activity_data.build_s2c_get_one_war_order_reward(frame.payload)
+        elif frame.opcode == 4706:  # C2S_GETALLWARORDERREWARDS
+            resp = activity_data.build_s2c_get_all_war_order_rewards()
+        elif frame.opcode == 1800:  # C2S_CAN_PAY_FLAG
+            resp = battle_data.build_s2c_can_pay_flag()
+        elif frame.opcode == 4664:  # C2S_GETBUYGOODSLIST
+            resp = battle_data.build_s2c_get_buy_goods_list()
+        elif frame.opcode == 4754:  # C2S_GETCONTINUECHARGESTATE
+            resp = activity_data.build_s2c_get_continue_charge_state(frame.payload)
+        elif frame.opcode == 4756:  # C2S_GETCONTINUECHARGEREWARDS
+            resp = activity_data.build_s2c_get_continue_charge_rewards(frame.payload)
+        elif frame.opcode == 4886:  # C2S_LOCOJOYACTIVITYINFO
+            resp = activity_data.build_s2c_locojoy_activity_info()
+        elif (home_resp := home_data.handle_home_packet(frame.opcode, frame.payload)) is not None:
+            resp = home_resp
+        elif (profile_resp := user_profile_data.handle_user_profile_packet(frame.opcode, frame.payload)) is not None:
+            resp = profile_resp
+        elif (quest_resp := quest_data.handle_quest_opcode(frame.opcode, frame.payload)) is not None:
+            resp = quest_resp
+        elif (social_resp := social_data.handle_social_opcode(frame.opcode, frame.payload)) is not None:
+            resp = social_resp
+        elif (guild_resp := guild_data.handle_guild_opcode(frame.opcode, frame.payload)) is not None:
+            resp = guild_resp
+        elif (formation_resp := formation_data.handle_formation_opcode(frame.opcode, frame.payload)) is not None:
+            resp = formation_resp
+        elif (nurture_resp := nurture_data.handle_nurture_opcode(frame.opcode, frame.payload)) is not None:
+            resp = nurture_resp
+        elif (pve_extra_resp := pve_extra_data.handle_pve_extra_opcode(frame.opcode, frame.payload)) is not None:
+            resp = pve_extra_resp
+        elif (tower_resp := tower_beach_data.handle_tower_beach_opcode(frame.opcode, frame.payload)) is not None:
+            resp = tower_resp
+        elif (pvp_resp := pvp_data.handle_pvp_opcode(frame.opcode, frame.payload)) is not None:
+            resp = pvp_resp
+        elif (flame_resp := flame_battle_data.handle_flame_battle_opcode(frame.opcode, frame.payload)) is not None:
+            resp = flame_resp
+        elif (misc_resp := misc_play_data.handle_misc_play_opcode(frame.opcode, frame.payload)) is not None:
+            resp = misc_resp
+        elif (shop_resp := shop_data.handle_shop_opcode(frame.opcode, frame.payload)) is not None:
+            resp = shop_resp
+        else:
+            resp = fastbuf_auto.encode_auto_response(frame.opcode)
             if resp is not None:
-                b64_resp = base64.b64encode(resp)
-                resp_frame = codec.parse_frame(resp)
-                resp_name = OPCODE_NAMES.get(resp_frame.opcode, 'UNKNOWN')
-                log('  <- %s(%d) len=%d b64_len=%d' % (resp_name, resp_frame.opcode, len(resp), len(b64_resp)))
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/plain; charset=utf-8')
-                self.send_header('Content-Length', str(len(b64_resp)))
-                self.end_headers()
-                self.wfile.write(b64_resp)
-                return
-        except Exception as e:
-            log('HTTP POST %s %d bytes parse_err=%s raw=%s' % (
-                self.path, len(body), e, hexdump(body, 256)))
-        self._json({'code': 0, 'data': {}, 'message': ''})
+                log('  [AUTO] generated %s response' % op_name)
+            else:
+                log('  [UNHANDLED] opcode=%d(%s) has no business handler or schema response' % (
+                    frame.opcode, op_name))
+
+        return resp
 
     def _websocket(self):
         key = self.headers.get('Sec-WebSocket-Key', '')

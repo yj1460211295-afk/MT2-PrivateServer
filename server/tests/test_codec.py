@@ -30,6 +30,24 @@ class VarintTest(unittest.TestCase):
 
 
 class FastBufTest(unittest.TestCase):
+    def test_schema_cache_preserves_existing_message_bytes(self):
+        import hashlib
+        # Snapshots from the serializer before enum caching; these check wire
+        # compatibility, rather than asserting the implementation of the cache.
+        cases = [
+            ('S2C_GetLotteryCardInfo', {
+                'lotteryList': [{'entry': 0, 'remain': 0}],
+                'discountList': [{'entry': 2, 'free_cd': 1800000300, 'free_count': 4}],
+            }, '7b66abd98476140e9c91fa3b087fddd55f18a4e1965af128ba6303237b88fd22'),
+            ('S2C_GetUserInfo', {'userInfo': {'name': 'test', 'gold': 12345, 'stone': 99}},
+             'e6b99ba8a26c307663e0936eaed92b3ed4199d9a992ade408493b1a75409ff41'),
+            ('S2C_GetCardBag', {'cardList': [{'unid': 1001, 'entry': 0}]},
+             '1ea432ed787b1f41b7ac8181774766d24a722ee58f8fc8851f7d044c47893ee3'),
+        ]
+        for name, fields, expected in cases:
+            with self.subTest(message=name):
+                self.assertEqual(hashlib.sha256(fastbuf_auto.encode_class(name, fields)).hexdigest(), expected)
+
     def test_roundtrip(self):
         w = codec.FastBufWriter()
         w.u8(7).bool(True).i32(-1234).u32(4000000000).i64(-5)
@@ -262,9 +280,11 @@ class FrameTest(unittest.TestCase):
 
             # Lottery 10-pull check (both stone option 1 and gold option 3) + item bag
             for opt in (1, 3):
-                req277 = codec.FastBufWriter().i64(10001).i32(123456).i32(1).i32(0).i32(opt).bool(False).bool(False).bool(False).i32(10034).getvalue()
+                pool = 0 if opt == 1 else 1
+                req277 = codec.FastBufWriter().i64(10001).i32(123456).i32(1).i32(pool).i32(opt).bool(False).bool(False).bool(False).i32(10034).getvalue()
                 resp278 = battle_data.build_s2c_draw_lottery_card(req277)
                 self.assertEqual(codec.parse_frame(resp278).opcode, 278)
+                self.assertEqual(codec.FastBufReader(codec.parse_frame(resp278).payload).i32(), 0)
             self.assertEqual(codec.parse_frame(battle_data.build_s2c_get_item_list()).opcode, 880)
 
             # Bag item list / alter / use / sell

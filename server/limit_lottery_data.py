@@ -178,8 +178,9 @@ def build_s2c_get_lottery_card_info() -> bytes:
             {'entry': 3, 'remain': 0},
         ],
         'discountList': [
-            {'entry': 0, 'end_time': 0, 'free_cd': 0, 'free_count': 1, 'used_free': False},
-            {'entry': 1, 'end_time': 0, 'free_cd': 0, 'free_count': 5, 'used_free': False},
+            battle_data.get_lottery_free_status(entry)
+            for entry, opt in sorted(battle_data.LOTTERY_OPTIONS.items())
+            if opt.get('day_free_count', 0) > 0
         ],
         'limitInfo': {
             'entry': int(st['entry']),
