@@ -162,9 +162,24 @@ class WelfareTests(unittest.TestCase):
         self.assertEqual(codec.FastBufReader(resp.payload).i32(), 0)
         self.assertGreater(battle_data.PROGRESS_STATE['stone'], 1000)
 
-        # Exceed max_sell_count=1
+        # Exceed max_sell_count=1 -> returns result=5 (client must NOT receive empty reward result=0)
         resp2 = codec.parse_frame(welfare_data.build_s2c_req_user_daily_gift(req))
-        self.assertNotEqual(codec.FastBufReader(resp2.payload).i32(), 0)
+        self.assertEqual(codec.FastBufReader(resp2.payload).i32(), 5)
+
+        # Verify 4883 buy_flags bitmask for multi-buy gifts (entry=5, max_sell_count=3)
+        wf = battle_data.PROGRESS_STATE.setdefault('welfare', {})
+        wf.setdefault('dailyGifts', {})['5'] = 3
+        wf.setdefault('dailyGiftsPendingClaim', {})['5'] = 0
+        info3 = codec.parse_frame(welfare_data.build_s2c_user_daily_gift_info())
+        ri = codec.FastBufReader(info3.payload)
+        self.assertEqual(ri.i32(), 0)
+        _start_time = ri.i64()
+        cnt_items = ri.i16()
+        found_flags = {}
+        for _ in range(cnt_items):
+            gid = ri.i32(); _cyc = ri.i32(); bcnt = ri.i32(); bflags = ri.i64()
+            found_flags[gid] = (bcnt, bflags)
+        self.assertEqual(found_flags[5], (0, 7))  # 0b111: 3次全部已领，避免客户端登录自动补发 4880
 
     def test_daily_gift_battle_reward_has_need_add_drop_item_and_total_num(self):
         """每日礼包(4880->4881)发放道具时，BattleReward.need_add_drop_item 必须为 True 且 Item.num 为背包最新总量。"""
@@ -392,7 +407,7 @@ class WelfareTests(unittest.TestCase):
         self.assertEqual(battle_data.PROGRESS_STATE['items'].get('2499'), 10)
         self.assertEqual(battle_data.PROGRESS_STATE['items'].get('3305'), 200)
 
-        # 超限重复领取返回 result=5 (OpResult_Err)，绝不返回 1 (OpResult_ReLogin)
+        # 超限重复领取返回 result=5 (OpResult_Err)，绝不返回 1 (OpResult_ReLogin) 或 0(空弹窗)
         resp_m11_dup = codec.parse_frame(welfare_data.build_s2c_req_user_daily_gift(req_m11))
         self.assertEqual(codec.FastBufReader(resp_m11_dup.payload).i32(), 5)
 

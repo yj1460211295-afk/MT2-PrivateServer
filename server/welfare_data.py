@@ -916,15 +916,19 @@ def build_s2c_user_daily_gift_info() -> bytes:
     """Handle C2S_UserDailyGiftInfo(4882) -> S2C_UserDailyGiftInfo(4883)."""
     wf = _welfare_state()
     dg = _reset_expired_daily_gifts(wf)
+    pending_map = wf.setdefault('dailyGiftsPendingClaim', {})
     gifts = []
     for eid, cfg in sorted(DAILY_GIFTS.items()):
         cnt = int(dg.get(str(eid), 0))
-        remaining = max(0, int(cfg['max_sell_count']) - cnt)
+        max_cnt = int(cfg['max_sell_count'])
+        remaining = max(0, max_cnt - cnt)
+        pending_cnt = int(pending_map.get(str(eid), 0))
+        claimed = max(0, min(cnt, max_cnt) - max(0, pending_cnt))
         gifts.append({
             'giftId': eid,
             'buy_cycle': int(cfg['reset_period']),
             'buy_count': remaining,
-            'buy_flags': 1 if remaining == 0 else 0,
+            'buy_flags': (1 << claimed) - 1,
         })
     day_start = int(time.mktime(datetime.date.today().timetuple()))
     out = fastbuf_auto.encode_class('S2C_UserDailyGiftInfo', {
